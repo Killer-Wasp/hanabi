@@ -1,0 +1,19 @@
+title: Certutil Remote File Download
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a1003
+status: stable
+description: Detects usage of certutil.exe with urlcache arguments to download remote payloads.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|contains|all:
+      - 'certutil'
+      - 'urlcache'
+  condition: selection
+level: high
+tags:
+  - attack.command_and_control
+  - attack.t1105

@@ -1,0 +1,18 @@
+title: CEF High Severity Intrusion Alert
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a5001
+status: stable
+description: Detects high-severity SQL injection or exploit alerts reported in CEF network logs.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  category: firewall
+detection:
+  selection:
+    name|contains:
+      - 'SQL Injection'
+      - 'Exploit'
+  condition: selection
+level: high
+tags:
+  - attack.initial_access
+  - attack.t1190

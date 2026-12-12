@@ -1,0 +1,17 @@
+title: macOS AppleScript Execution via osascript
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a2001
+status: stable
+description: Detects invocation of osascript on macOS which is commonly abused for scripting and phishing prompts.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  selection:
+    CommandLine|contains: 'osascript'
+  condition: selection
+level: medium
+tags:
+  - attack.execution
+  - attack.t1059.002

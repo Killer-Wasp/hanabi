@@ -1,0 +1,17 @@
+title: Linux SSH Authentication Failure
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a3001
+status: stable
+description: Detects failed SSH password authentication attempts in Linux syslog streams.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  product: linux
+  service: auth
+detection:
+  keywords:
+    - 'Failed password for'
+  condition: keywords
+level: medium
+tags:
+  - attack.credential_access
+  - attack.t1110

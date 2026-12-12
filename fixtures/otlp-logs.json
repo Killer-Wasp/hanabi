@@ -1,0 +1,38 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          { "key": "host.name", "value": { "stringValue": "win-otlp-01" } },
+          { "key": "host.os.type", "value": { "stringValue": "windows" } },
+          { "key": "ecs.version", "value": { "stringValue": "8.11" } }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": { "name": "hanabi-otlp-test" },
+          "logRecords": [
+            {
+              "timeUnixNano": "1797070800000000000",
+              "severityText": "WARN",
+              "body": { "stringValue": "powershell.exe -EncodedCommand ZQBjAGgAbwA=" },
+              "attributes": [
+                { "key": "process.executable", "value": { "stringValue": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" } },
+                { "key": "process.command_line", "value": { "stringValue": "powershell.exe -EncodedCommand ZQBjAGgAbwA=" } },
+                { "key": "user.name", "value": { "stringValue": "otlp-user" } }
+              ]
+            },
+            {
+              "timeUnixNano": "1797070801000000000",
+              "severityText": "INFO",
+              "body": { "stringValue": "normal health check" },
+              "attributes": [
+                { "key": "process.command_line", "value": { "stringValue": "svchost.exe -k netsvcs" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
