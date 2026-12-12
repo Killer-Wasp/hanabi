@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: hanabi
+      POSTGRES_PASSWORD: hanabi
+      POSTGRES_DB: hanabi
+    ports:
+      - "5432:5432"
+    volumes:
+      - hanabi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hanabi -d hanabi"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  hanabi-server:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.server
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HANABI_DATABASE_URL: postgres://hanabi:hanabi@postgres:5432/hanabi
+      HANABI_LISTEN: 0.0.0.0:8080
+      HANABI_RULES_DIR: /app/rules
+      HANABI_BOOTSTRAP_ENROLLMENT_TOKEN: hanabi_enroll_dev_local_token
+    ports:
+      - "8080:8080"
+
+  hanabi-agent:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.agent
+    depends_on:
+      - hanabi-server
+    environment:
+      HANABI_SERVER_URL: http://hanabi-server:8080
+      HANABI_ENROLLMENT_TOKEN: hanabi_enroll_dev_local_token
+      HANABI_AGENT_ID: local-http-agent
+      HANABI_SOURCE: http
+      HANABI_LISTEN: 0.0.0.0:9090
+      HANABI_STATE_FILE: /var/lib/hanabi/agent-creds.json
+    ports:
+      - "9090:9090"
+    volumes:
+      - hanabi_agent_state:/var/lib/hanabi
+
+volumes:
+  hanabi_pgdata:
+  hanabi_agent_state:
