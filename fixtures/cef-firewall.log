@@ -1,0 +1,3 @@
+CEF:0|Palo Alto Networks|PAN-OS|11.0|THREAT|SQL Injection Attempt|9|src=203.0.113.45 dst=10.10.20.5 spt=51422 dpt=443 proto=TCP
+<134>Dec 12 10:05:00 fw-edge-01 CEF:0|CheckPoint|VPN-1|81.20|100|Remote Code Exploit Detected|8|src=198.51.100.77 dst=10.10.20.8 suser=anonymous
+CEF:0|Palo Alto Networks|PAN-OS|11.0|TRAFFIC|Allow HTTPS Outbound|1|src=10.10.20.15 dst=1.1.1.1 dpt=443 proto=TCP

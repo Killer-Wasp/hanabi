@@ -1,5 +1,6 @@
 /target
 *.log
+!fixtures/*.log
 .env
 agent-creds.json
 checkpoint.json

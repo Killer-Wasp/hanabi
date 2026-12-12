@@ -1,0 +1,6 @@
+{"broken": "json missing closing brace
+not valid json {"incomplete": [1, 2
+   
+
+just a plain informational message with no structured fields
+{"ecs":{"version":"8.11"},"host":{"name":"win-ok"},"process":{"command_line":"cmd.exe /c echo ok"}}
