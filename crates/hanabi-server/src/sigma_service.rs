@@ -45,8 +45,19 @@ pub fn lint_sigma_yaml(yaml: &str) -> LintResponse {
     let has_lint_error = diagnostics.iter().any(|d| d.severity == "error");
 
     match parse_sigma_yaml(yaml) {
-        Ok(coll) => {
-            if coll.rules.is_empty() && coll.correlations.is_empty() && !has_lint_error {
+        Ok(raw_coll) => {
+            if raw_coll.has_errors() && !has_lint_error {
+                for err in raw_coll.errors() {
+                    diagnostics.push(LintDiagnostic {
+                        rule: "parse_error".to_string(),
+                        severity: "error".to_string(),
+                        message: err.message.clone(),
+                        path: "".to_string(),
+                        line: err.location.map(|l| l.line),
+                        column: err.location.map(|l| l.col),
+                    });
+                }
+            } else if raw_coll.rules.is_empty() && raw_coll.correlations.is_empty() && !has_lint_error {
                 diagnostics.push(LintDiagnostic {
                     rule: "empty_document".to_string(),
                     severity: "error".to_string(),
@@ -56,9 +67,9 @@ pub fn lint_sigma_yaml(yaml: &str) -> LintResponse {
                     line: None,
                     column: None,
                 });
-            } else if !has_lint_error {
-                let enable_corr = !coll.correlations.is_empty();
-                if let Err(err) = build_hanabi_router(&coll, enable_corr) {
+            } else if !has_lint_error && !raw_coll.has_errors() {
+                let enable_corr = !raw_coll.correlations.is_empty();
+                if let Err(err) = build_hanabi_router(&raw_coll, enable_corr) {
                     diagnostics.push(LintDiagnostic {
                         rule: "compile_error".to_string(),
                         severity: "error".to_string(),
@@ -198,7 +209,18 @@ pub fn test_rules_against_logs(
             ));
         }
         let coll = parse_sigma_yaml(yaml)
-            .map_err(|e| ApiError::Unprocessable(e.to_string(), None))?;
+            .map_err(|e| ApiError::Unprocessable(e.to_string(), None))?
+            .into_result()
+            .map_err(|diags| {
+                ApiError::Unprocessable(
+                    diags
+                        .into_iter()
+                        .map(|d| d.to_string())
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                    None,
+                )
+            })?;
         combined.rules.extend(coll.rules);
         combined.correlations.extend(coll.correlations);
         combined.filters.extend(coll.filters);
