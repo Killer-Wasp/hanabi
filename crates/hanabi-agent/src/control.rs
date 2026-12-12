@@ -72,6 +72,7 @@ pub async fn sync_rules_once(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_rule_sync_loop(
     client: reqwest::Client,
     server_url: String,

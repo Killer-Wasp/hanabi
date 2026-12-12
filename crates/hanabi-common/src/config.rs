@@ -205,8 +205,10 @@ mod tests {
 
     #[test]
     fn config_validation_rejects_out_of_range_values() {
-        let mut cfg = AgentConfig::default();
-        cfg.sync_interval_secs = 4;
+        let mut cfg = AgentConfig {
+            sync_interval_secs: 4,
+            ..Default::default()
+        };
         assert!(cfg.validate().is_err());
         cfg.sync_interval_secs = 3601;
         assert!(cfg.validate().is_err());

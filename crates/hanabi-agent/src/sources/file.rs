@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::EngineHandle;
 use crate::metrics::AgentMetrics;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_file_source(
     path: Option<&Path>,
     is_stdin: bool,
@@ -22,13 +23,7 @@ pub async fn run_file_source(
     shutdown: CancellationToken,
     revoked: CancellationToken,
 ) -> anyhow::Result<()> {
-    let interval = rate.and_then(|r| {
-        if r > 0 {
-            Some(Duration::from_nanos(1_000_000_000 / r))
-        } else {
-            None
-        }
-    });
+    let interval = rate.and_then(|r| 1_000_000_000_u64.checked_div(r).map(Duration::from_nanos));
 
     if is_stdin {
         let mut reader = BufReader::new(tokio::io::stdin());

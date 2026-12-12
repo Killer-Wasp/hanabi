@@ -88,8 +88,8 @@ pub fn lint_sigma_yaml(yaml: &str) -> LintResponse {
                     severity: "error".to_string(),
                     message: err.to_string(),
                     path: "".to_string(),
-                    line: err.location().map(|l| l.line as u32),
-                    column: err.location().map(|l| l.col as u32),
+                    line: err.location().map(|l| l.line),
+                    column: err.location().map(|l| l.col),
                 });
             }
         }
@@ -111,8 +111,8 @@ pub fn extract_rule_metadata(yaml: &str) -> Result<ParsedRuleMetadata, Vec<LintD
             severity: "error".to_string(),
             message: e.to_string(),
             path: "".to_string(),
-            line: e.location().map(|l| l.line as u32),
-            column: e.location().map(|l| l.col as u32),
+            line: e.location().map(|l| l.line),
+            column: e.location().map(|l| l.col),
         }]
     })?;
 

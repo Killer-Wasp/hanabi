@@ -179,10 +179,12 @@ impl CompiledEngine {
     }
 }
 
+type CachedBundle = (String, Vec<RuleBundleItem>);
+
 #[derive(Clone)]
 pub struct EngineHandle {
     active: Arc<ArcSwap<CompiledEngine>>,
-    last_bundle: Arc<RwLock<Option<(String, Vec<RuleBundleItem>)>>>,
+    last_bundle: Arc<RwLock<Option<CachedBundle>>>,
 }
 
 impl EngineHandle {

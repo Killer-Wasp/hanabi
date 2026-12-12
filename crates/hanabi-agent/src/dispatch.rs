@@ -61,6 +61,7 @@ impl AlertBuffer {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_dispatcher(
     client: reqwest::Client,
     server_url: String,
