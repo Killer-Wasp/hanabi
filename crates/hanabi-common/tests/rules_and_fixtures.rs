@@ -92,32 +92,72 @@ fn bundled_rules_match_all_fixture_streams_and_tolerate_malformed() {
     let beats = eval_fixture("beats-windows.ndjson");
     assert_eq!(beats.len(), 5);
     assert_eq!(beats[0].1, "ecs_windows");
-    assert!(beats[0].2.contains(&"Suspicious Encoded PowerShell Command".to_string()));
-    assert!(beats[1].2.contains(&"Whoami Process Reconnaissance".to_string()));
-    assert!(beats[2].2.contains(&"Certutil Remote File Download".to_string()));
-    assert!(beats[3].2.contains(&"LSASS Memory Credential Dump Attempt".to_string()));
+    assert!(
+        beats[0]
+            .2
+            .contains(&"Suspicious Encoded PowerShell Command".to_string())
+    );
+    assert!(
+        beats[1]
+            .2
+            .contains(&"Whoami Process Reconnaissance".to_string())
+    );
+    assert!(
+        beats[2]
+            .2
+            .contains(&"Certutil Remote File Download".to_string())
+    );
+    assert!(
+        beats[3]
+            .2
+            .contains(&"LSASS Memory Credential Dump Attempt".to_string())
+    );
     assert!(beats[4].2.is_empty());
 
     let cef = eval_fixture("cef-firewall.log");
     assert_eq!(cef.len(), 3);
     assert_eq!(cef[0].0, "cef");
     assert_eq!(cef[0].1, "cef");
-    assert!(cef[0].2.contains(&"CEF High Severity Intrusion Alert".to_string()));
-    assert!(cef[1].2.contains(&"CEF High Severity Intrusion Alert".to_string()));
+    assert!(
+        cef[0]
+            .2
+            .contains(&"CEF High Severity Intrusion Alert".to_string())
+    );
+    assert!(
+        cef[1]
+            .2
+            .contains(&"CEF High Severity Intrusion Alert".to_string())
+    );
     assert!(cef[2].2.is_empty());
 
     let syslog = eval_fixture("linux-syslog.log");
     assert_eq!(syslog.len(), 3);
     assert_eq!(syslog[0].0, "syslog");
-    assert!(syslog[0].2.contains(&"Linux SSH Authentication Failure".to_string()));
-    assert!(syslog[1].2.contains(&"Linux Sudoers Configuration Tampering".to_string()));
+    assert!(
+        syslog[0]
+            .2
+            .contains(&"Linux SSH Authentication Failure".to_string())
+    );
+    assert!(
+        syslog[1]
+            .2
+            .contains(&"Linux Sudoers Configuration Tampering".to_string())
+    );
     assert!(syslog[2].2.is_empty());
 
     let ct = eval_fixture("cloudtrail.ndjson");
     assert_eq!(ct.len(), 3);
     assert_eq!(ct[0].1, "aws_cloudtrail");
-    assert!(ct[0].2.contains(&"AWS Root Account Console Login".to_string()));
-    assert!(ct[1].2.contains(&"AWS CloudTrail Logging Stopped".to_string()));
+    assert!(
+        ct[0]
+            .2
+            .contains(&"AWS Root Account Console Login".to_string())
+    );
+    assert!(
+        ct[1]
+            .2
+            .contains(&"AWS CloudTrail Logging Stopped".to_string())
+    );
     assert!(ct[2].2.is_empty());
 
     let malformed_text = fs::read_to_string(repo_root().join("fixtures/malformed.log")).unwrap();

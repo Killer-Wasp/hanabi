@@ -8,12 +8,16 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
+/// Database sink record including the stored authorization header for server-side delivery.
 #[derive(Debug, Clone)]
 pub struct SinkRecord {
+    /// Non-secret sink metadata exposed in API responses.
     pub summary: SinkSummary,
+    /// Optional `Authorization` header value used when delivering alerts.
     pub auth_header: String,
 }
 
+/// Maps a severity label to a monotonic numeric rank (`0` = informational .. `4` = critical).
 pub fn severity_rank(level: &str) -> u8 {
     match level.trim().to_ascii_lowercase().as_str() {
         "informational" | "info" => 0,
@@ -56,6 +60,11 @@ fn map_sink_row(row: &PgRow) -> Result<SinkRecord, ApiError> {
     })
 }
 
+/// Lists all configured outbound sinks ordered newest first.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query fails.
 pub async fn list_sinks(pool: &PgPool) -> Result<Vec<SinkSummary>, ApiError> {
     let rows = query::<Postgres>("SELECT * FROM sinks ORDER BY created_at DESC")
         .fetch_all(pool)
@@ -67,6 +76,11 @@ pub async fn list_sinks(pool: &PgPool) -> Result<Vec<SinkSummary>, ApiError> {
     Ok(out)
 }
 
+/// Fetches a full [`SinkRecord`] (including `auth_header`) by UUID.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no sink exists with `id`.
 pub async fn get_sink_record(pool: &PgPool, id: Uuid) -> Result<SinkRecord, ApiError> {
     let row = query::<Postgres>("SELECT * FROM sinks WHERE id = $1")
         .bind(id)
@@ -76,6 +90,11 @@ pub async fn get_sink_record(pool: &PgPool, id: Uuid) -> Result<SinkRecord, ApiE
     map_sink_row(&row)
 }
 
+/// Lists enabled sinks whose minimum severity threshold is met by `alert_severity`.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query fails.
 pub async fn list_matching_enabled_sinks(
     pool: &PgPool,
     alert_severity: &str,
@@ -94,6 +113,11 @@ pub async fn list_matching_enabled_sinks(
     Ok(out)
 }
 
+/// Validates and inserts a new outbound alert sink.
+///
+/// # Errors
+///
+/// Returns [`ApiError::BadRequest`] if required fields are empty or `min_severity` is invalid.
 pub async fn create_sink(pool: &PgPool, req: CreateSinkRequest) -> Result<SinkSummary, ApiError> {
     if req.name.trim().is_empty() || req.endpoint_url.trim().is_empty() {
         return Err(ApiError::BadRequest(
@@ -121,6 +145,11 @@ pub async fn create_sink(pool: &PgPool, req: CreateSinkRequest) -> Result<SinkSu
     Ok(map_sink_row(&row)?.summary)
 }
 
+/// Updates an existing outbound alert sink.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if `id` does not exist or [`ApiError::BadRequest`] if `min_severity` is invalid.
 pub async fn update_sink(
     pool: &PgPool,
     id: Uuid,
@@ -163,6 +192,11 @@ pub async fn update_sink(
     Ok(map_sink_row(&row)?.summary)
 }
 
+/// Deletes an outbound alert sink by UUID.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no sink exists with `id`.
 pub async fn delete_sink(pool: &PgPool, id: Uuid) -> Result<(), ApiError> {
     let res = query::<Postgres>("DELETE FROM sinks WHERE id = $1")
         .bind(id)
@@ -172,17 +206,4 @@ pub async fn delete_sink(pool: &PgPool, id: Uuid) -> Result<(), ApiError> {
         return Err(ApiError::NotFound(format!("sink {id} not found")));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn severity_ranking_orders_levels_correctly() {
-        assert!(severity_rank("informational") < severity_rank("low"));
-        assert!(severity_rank("low") < severity_rank("medium"));
-        assert!(severity_rank("medium") < severity_rank("high"));
-        assert!(severity_rank("high") < severity_rank("critical"));
-    }
 }

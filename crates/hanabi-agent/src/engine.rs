@@ -14,10 +14,13 @@ use uuid::Uuid;
 
 use crate::metrics::AgentMetrics;
 
+/// Error returned when compiling a Sigma rule bundle fails.
 #[derive(Debug, Error)]
 pub enum EngineCompileError {
+    /// One or more Sigma YAML rules failed syntax or semantic parsing.
     #[error("rule parse error: {0}")]
     Parse(String),
+    /// Building the `rsigma` evaluation router failed.
     #[error("rule compile error: {0}")]
     Eval(String),
 }
@@ -27,16 +30,20 @@ enum EngineMode {
     Correlated(Mutex<SchemaRouter>),
 }
 
+/// Compiled `rsigma` router and rule lookup tables for a specific rule bundle ETag.
 pub struct CompiledEngine {
     mode: EngineMode,
     classifier: SchemaClassifier,
     sigma_id_to_rule_id: HashMap<String, Uuid>,
     title_to_rule_id: HashMap<String, Uuid>,
+    /// Rule bundle ETag represented by this compiled engine.
     pub rule_version: String,
+    /// Whether Sigma correlation rules are enabled in this compiled engine.
     pub enable_correlation: bool,
 }
 
 impl CompiledEngine {
+    /// Builds an empty [`CompiledEngine`] matching zero rules.
     pub fn empty(enable_correlation: bool) -> Self {
         let empty_coll = SigmaCollection::default();
         let router =
@@ -55,6 +62,11 @@ impl CompiledEngine {
         }
     }
 
+    /// Compiles `items` tagged with `etag` into a new [`CompiledEngine`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineCompileError`] if any rule YAML fails parsing or router compilation fails.
     pub fn compile(
         items: &[RuleBundleItem],
         etag: String,
@@ -111,6 +123,7 @@ impl CompiledEngine {
         })
     }
 
+    /// Decodes a single raw log line, updates `metrics`, and returns any matching [`AlertEvent`]s.
     pub fn evaluate_line(&self, line: &str, metrics: &AgentMetrics) -> Vec<AlertEvent> {
         let Some(decoded) = decode_log_line(line) else {
             return Vec::new();
@@ -181,6 +194,7 @@ impl CompiledEngine {
 
 type CachedBundle = (String, Vec<RuleBundleItem>);
 
+/// Thread-safe handle supporting lock-free reads and atomic rule-bundle hot-reloads.
 #[derive(Clone)]
 pub struct EngineHandle {
     active: Arc<ArcSwap<CompiledEngine>>,
@@ -188,6 +202,7 @@ pub struct EngineHandle {
 }
 
 impl EngineHandle {
+    /// Creates an [`EngineHandle`] initialized with an empty engine.
     pub fn new(enable_correlation: bool) -> Self {
         Self {
             active: Arc::new(ArcSwap::from_pointee(CompiledEngine::empty(
@@ -197,15 +212,27 @@ impl EngineHandle {
         }
     }
 
+    /// Returns the rule bundle ETag of the currently active engine.
     pub fn current_rule_version(&self) -> String {
         self.active.load().rule_version.clone()
     }
 
+    /// Returns whether correlation evaluation is enabled on the active engine.
+    pub fn correlation_enabled(&self) -> bool {
+        self.active.load().enable_correlation
+    }
+
+    /// Evaluates a single raw log line against the currently active engine.
     pub fn evaluate_line(&self, line: &str, metrics: &AgentMetrics) -> Vec<AlertEvent> {
         let guard = self.active.load();
         guard.evaluate_line(line, metrics)
     }
 
+    /// Compiles `items` and atomically swaps the active engine on success.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineCompileError`] without replacing the active engine if compilation fails.
     pub fn reload_bundle(
         &self,
         etag: String,
@@ -220,15 +247,16 @@ impl EngineHandle {
         Ok(())
     }
 
+    /// Recompiles the last cached rule bundle with the updated `enable_correlation` flag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineCompileError`] if recompiling the cached rule bundle fails.
     pub fn recompile_for_correlation(
         &self,
         enable_correlation: bool,
     ) -> Result<(), EngineCompileError> {
-        let cached = self
-            .last_bundle
-            .read()
-            .ok()
-            .and_then(|g| g.clone());
+        let cached = self.last_bundle.read().ok().and_then(|g| g.clone());
         match cached {
             Some((etag, items)) => {
                 let compiled = CompiledEngine::compile(&items, etag, enable_correlation)?;
@@ -241,58 +269,5 @@ impl EngineHandle {
                 Ok(())
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rule_item(id: Uuid, yaml: &str) -> RuleBundleItem {
-        RuleBundleItem {
-            id,
-            sigma_id: id.to_string(),
-            yaml_content: yaml.to_string(),
-            version: 1,
-        }
-    }
-
-    #[test]
-    fn hot_reload_swaps_atomically_and_invalid_bundle_keeps_previous_engine() {
-        let handle = EngineHandle::new(false);
-        let metrics = AgentMetrics::new();
-        let id1 = Uuid::new_v4();
-        let yaml1 = format!(
-            "title: Whoami Test\nid: {id1}\nlogsource:\n  product: windows\n  category: process_creation\ndetection:\n  sel:\n    CommandLine|contains: whoami\n  condition: sel\nlevel: medium\n"
-        );
-
-        handle
-            .reload_bundle("v1".into(), vec![rule_item(id1, &yaml1)], false)
-            .unwrap();
-        assert_eq!(handle.current_rule_version(), "v1");
-
-        let log = r#"{"ecs":{"version":"8.11"},"host":{"name":"h1","os":{"type":"windows"}},"process":{"command_line":"whoami"}}"#;
-        assert_eq!(handle.evaluate_line(log, &metrics).len(), 1);
-
-        // Invalid bundle must error and leave v1 active.
-        let bad_yaml = "title: [unclosed";
-        assert!(
-            handle
-                .reload_bundle("v2".into(), vec![rule_item(id1, bad_yaml)], false)
-                .is_err()
-        );
-        let bad_regex = "title: Bad Regex\nlogsource:\n  product: windows\ndetection:\n  sel:\n    CommandLine|re: '[unclosed'\n  condition: sel\n";
-        assert!(
-            handle
-                .reload_bundle("v2".into(), vec![rule_item(id1, bad_regex)], false)
-                .is_err()
-        );
-        assert_eq!(handle.current_rule_version(), "v1");
-        assert_eq!(handle.evaluate_line(log, &metrics).len(), 1);
-
-        // Toggle correlation mode live using cached bundle.
-        handle.recompile_for_correlation(true).unwrap();
-        assert!(handle.active.load().enable_correlation);
-        assert_eq!(handle.evaluate_line(log, &metrics).len(), 1);
     }
 }

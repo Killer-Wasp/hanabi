@@ -3,23 +3,30 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use rsigma_eval::{
     CorrelationConfig, EvalError, Event, FieldMatch, LogSourceExtractor, MatchDetailLevel,
-    OnUnknown, Pipeline, RoutingConfig, RoutingPlan, SchemaBinding, SchemaClassifier,
-    SchemaRouter, resolve_builtin_pipeline,
+    OnUnknown, Pipeline, RoutingConfig, RoutingPlan, SchemaBinding, SchemaClassifier, SchemaRouter,
+    resolve_builtin_pipeline,
 };
 use rsigma_parser::SigmaCollection;
 use rsigma_runtime::input::{
-    EventInputDecoded, SyslogConfig, parse_cef, parse_json, parse_logfmt, parse_plain,
-    parse_syslog,
+    EventInputDecoded, SyslogConfig, parse_cef, parse_json, parse_logfmt, parse_plain, parse_syslog,
 };
 use serde_json::{Map, Value, json};
 
+/// Decoded log event paired with format detection metadata.
 pub struct DecodedLog {
+    /// Decoded `rsigma` event ready for rule evaluation.
     pub event: EventInputDecoded,
+    /// Detected input format (`"cef"`, `"json"`, `"syslog"`, `"logfmt"`, or `"plain"`).
     pub detected_format: &'static str,
+    /// JSON representation of the decoded event.
     pub raw_json: Value,
+    /// `true` when input looked like JSON but failed to parse cleanly.
     pub had_parse_error: bool,
 }
 
+/// Decodes a single log line across CEF, JSON, Syslog, logfmt, and plain-text formats.
+///
+/// Returns `None` when `line` contains only whitespace.
 pub fn decode_log_line(line: &str) -> Option<DecodedLog> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -73,9 +80,7 @@ pub fn decode_log_line(line: &str) -> Option<DecodedLog> {
                     had_parse_error: false,
                 });
             }
-            EventInputDecoded::Syslog(s)
-                if s.fields().iter().any(|(k, _)| k != "_raw") =>
-            {
+            EventInputDecoded::Syslog(s) if s.fields().iter().any(|(k, _)| k != "_raw") => {
                 let raw_json = event.to_json();
                 return Some(DecodedLog {
                     event,
@@ -171,6 +176,7 @@ fn is_valid_kv_token(token: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
+/// Classifies `decoded` against `classifier` and returns its schema label.
 pub fn classify_schema(classifier: &SchemaClassifier, decoded: &DecodedLog) -> String {
     if let Some(m) = classifier.classify(&decoded.event) {
         if decoded.detected_format == "syslog" && m.name == "generic_json" {
@@ -184,6 +190,11 @@ pub fn classify_schema(classifier: &SchemaClassifier, decoded: &DecodedLog) -> S
     "unknown".to_string()
 }
 
+/// Compiles a [`SigmaCollection`] into an `rsigma` [`SchemaRouter`] with built-in Hanabi pipelines.
+///
+/// # Errors
+///
+/// Returns [`EvalError`] if resolving built-in pipelines or building the [`SchemaRouter`] fails.
 pub fn build_hanabi_router(
     collection: &SigmaCollection,
     enable_correlation: bool,
@@ -269,6 +280,7 @@ fn value_as_nonempty_string(v: &Value) -> Option<String> {
     }
 }
 
+/// Extracts the primary entity clustering key from `raw_event` using Hanabi precedence rules.
 pub fn extract_entity_key(raw_event: &Value) -> String {
     const PRECEDENCE: [&str; 6] = [
         "host.name",
@@ -289,6 +301,7 @@ pub fn extract_entity_key(raw_event: &Value) -> String {
     "unknown".to_string()
 }
 
+/// Extracts the event UTC timestamp from common timestamp fields, defaulting to `Utc::now()`.
 pub fn extract_event_timestamp(raw_event: &Value) -> DateTime<Utc> {
     const TS_FIELDS: [&str; 5] = ["@timestamp", "timestamp", "eventTime", "UtcTime", "time"];
 
@@ -323,6 +336,7 @@ fn epoch_to_utc(val: i64) -> Option<DateTime<Utc>> {
     }
 }
 
+/// Converts matched `rsigma` [`FieldMatch`] entries into a JSON object map.
 pub fn field_matches_to_json(matches: &[FieldMatch]) -> Value {
     let mut map = Map::new();
     for m in matches {
@@ -343,122 +357,4 @@ pub fn field_matches_to_json(matches: &[FieldMatch]) -> Value {
         }
     }
     Value::Object(map)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use rsigma_parser::parse_sigma_yaml;
-    use serde_json::json;
-
-    #[test]
-    fn decodes_ecs_json_cef_syslog_logfmt_and_plain() {
-        let ecs = r#"{"ecs":{"version":"8.11"},"host":{"name":"win-01","os":{"type":"windows"}},"process":{"command_line":"powershell -enc AAAA"}}"#;
-        let d_ecs = decode_log_line(ecs).unwrap();
-        assert_eq!(d_ecs.detected_format, "json");
-        assert!(!d_ecs.had_parse_error);
-        let classifier = SchemaClassifier::builtin();
-        assert_eq!(classify_schema(&classifier, &d_ecs), "ecs_windows");
-
-        let cef = "CEF:0|Vendor|Product|1.0|100|SQL Injection Attempt|9|src=10.0.0.5 dst=10.0.0.10 suser=alice";
-        let d_cef = decode_log_line(cef).unwrap();
-        assert_eq!(d_cef.detected_format, "cef");
-        assert_eq!(classify_schema(&classifier, &d_cef), "cef");
-
-        let syslog = "<34>Oct 11 22:14:15 db01 sshd[1234]: Failed password for root from 192.0.2.10 port 22 ssh2";
-        let d_sys = decode_log_line(syslog).unwrap();
-        assert_eq!(d_sys.detected_format, "syslog");
-        assert_eq!(classify_schema(&classifier, &d_sys), "syslog");
-
-        let logfmt = "ts=2026-01-01T00:00:00Z level=warn user=bob action=login";
-        let d_lf = decode_log_line(logfmt).unwrap();
-        assert_eq!(d_lf.detected_format, "logfmt");
-
-        let plain = "unexpected kernel panic on eth0";
-        let d_plain = decode_log_line(plain).unwrap();
-        assert_eq!(d_plain.detected_format, "plain");
-        assert!(!d_plain.had_parse_error);
-
-        let broken_json = r#"{"host": "unterminated"#;
-        let d_bad = decode_log_line(broken_json).unwrap();
-        assert_eq!(d_bad.detected_format, "plain");
-        assert!(d_bad.had_parse_error);
-        assert_eq!(d_bad.raw_json, json!({"raw": broken_json}));
-    }
-
-    #[test]
-    fn entity_extraction_respects_precedence_nested_and_flat() {
-        assert_eq!(
-            extract_entity_key(&json!({
-                "host": {"name": "nested-host"},
-                "agent": {"hostname": "agent-1"},
-                "user": {"name": "alice"}
-            })),
-            "nested-host"
-        );
-        assert_eq!(
-            extract_entity_key(&json!({
-                "host.name": "flat-host",
-                "Computer": "WIN-PC"
-            })),
-            "flat-host"
-        );
-        assert_eq!(
-            extract_entity_key(&json!({
-                "agent": {"hostname": "beats-agent"},
-                "Computer": "WIN-PC"
-            })),
-            "beats-agent"
-        );
-        assert_eq!(
-            extract_entity_key(&json!({
-                "Computer": "WIN-PC",
-                "winlog": {"computer_name": "WIN-LOG"}
-            })),
-            "WIN-PC"
-        );
-        assert_eq!(
-            extract_entity_key(&json!({
-                "winlog.computer_name": "WIN-LOG",
-                "user": {"name": "bob"}
-            })),
-            "WIN-LOG"
-        );
-        assert_eq!(
-            extract_entity_key(&json!({
-                "user": {"name": "bob"},
-                "source": {"ip": "1.2.3.4"}
-            })),
-            "bob"
-        );
-        assert_eq!(
-            extract_entity_key(&json!({"source": {"ip": "1.2.3.4"}})),
-            "1.2.3.4"
-        );
-        assert_eq!(extract_entity_key(&json!({"raw": "hello"})), "unknown");
-    }
-
-    #[test]
-    fn router_evaluates_ecs_windows_rule_via_builtin_pipeline() {
-        let yaml = r#"
-title: Encoded PowerShell
-id: 11111111-1111-1111-1111-111111111111
-logsource:
-  product: windows
-  category: process_creation
-detection:
-  selection:
-    CommandLine|contains: '-enc'
-  condition: selection
-level: high
-"#;
-        let collection = parse_sigma_yaml(yaml).unwrap();
-        let router = build_hanabi_router(&collection, false).unwrap();
-        let line = r#"{"ecs":{"version":"8.11"},"host":{"name":"ws-01","os":{"type":"windows"}},"event":{"category":["process"],"type":["start"]},"process":{"command_line":"powershell.exe -enc ZQBjAGgAbwA="}}"#;
-        let decoded = decode_log_line(line).unwrap();
-        let results = router.detect_batch(&[&decoded.event]);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].len(), 1);
-        assert_eq!(results[0][0].header.rule_title, "Encoded PowerShell");
-    }
 }

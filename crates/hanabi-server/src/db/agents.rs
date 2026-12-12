@@ -6,7 +6,8 @@ use hanabi_common::config::{
     AgentConfig, AgentConfigOverrides, AgentConfigPatch, format_config_version,
 };
 use hanabi_common::crypto::{
-    AGENT_SECRET_PREFIX, ENROLL_TOKEN_PREFIX, generate_prefixed_token, sha256_hex, sign_handshake,
+    AGENT_SECRET_PREFIX, ENROLL_TOKEN_PREFIX, HandshakeClaims, generate_prefixed_token, sha256_hex,
+    sign_handshake,
 };
 use hanabi_common::dto::{
     AgentSummary, CreateEnrollmentTokenRequest, CreateEnrollmentTokenResponse, DerivedAgentStatus,
@@ -23,6 +24,7 @@ use uuid::Uuid;
 use crate::db::ServerIdentity;
 use crate::error::ApiError;
 
+/// Computes the server-side derived agent lifecycle status from revocation, reported status, and heartbeat age.
 pub fn compute_derived_status(
     revoked_at: Option<DateTime<Utc>>,
     reported_status: ReportedStatus,
@@ -57,7 +59,8 @@ fn map_agent_row(
         .map_err(|e| ApiError::Internal(format!("invalid source_type in db: {e}")))?;
 
     let reported_str: String = row.try_get("reported_status")?;
-    let reported_status = ReportedStatus::from_str(&reported_str).unwrap_or(ReportedStatus::Healthy);
+    let reported_status =
+        ReportedStatus::from_str(&reported_str).unwrap_or(ReportedStatus::Healthy);
 
     let overrides_val: serde_json::Value = row.try_get("config_overrides")?;
     let config_overrides: AgentConfigOverrides =
@@ -112,6 +115,11 @@ fn map_agent_row(
     })
 }
 
+/// Fetches the global default agent configuration and its revision version.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query or stored JSON deserialization fails.
 pub async fn get_global_settings(pool: &PgPool) -> Result<GlobalSettingsResponse, ApiError> {
     let row = query::<Postgres>(
         "SELECT config, version, updated_at FROM agent_settings_global WHERE id = 1",
@@ -129,6 +137,11 @@ pub async fn get_global_settings(pool: &PgPool) -> Result<GlobalSettingsResponse
     })
 }
 
+/// Validates and persists updated global default agent configuration.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unprocessable`] if validation fails, or a database error on update failure.
 pub async fn update_global_settings(
     pool: &PgPool,
     config: AgentConfig,
@@ -159,13 +172,20 @@ pub async fn update_global_settings(
     })
 }
 
+/// Generates and stores a new SHA-256-hashed enrollment token, returning the plaintext secret once.
+///
+/// # Errors
+///
+/// Returns [`ApiError::BadRequest`] if the token name is empty or limits are non-positive.
 pub async fn create_enrollment_token(
     pool: &PgPool,
     req: CreateEnrollmentTokenRequest,
 ) -> Result<CreateEnrollmentTokenResponse, ApiError> {
     let name = req.name.trim();
     if name.is_empty() {
-        return Err(ApiError::BadRequest("token name cannot be empty".to_string()));
+        return Err(ApiError::BadRequest(
+            "token name cannot be empty".to_string(),
+        ));
     }
     if let Some(m) = req.max_uses
         && m <= 0
@@ -215,7 +235,14 @@ pub async fn create_enrollment_token(
     })
 }
 
-pub async fn list_enrollment_tokens(pool: &PgPool) -> Result<Vec<EnrollmentTokenSummary>, ApiError> {
+/// Lists all enrollment tokens (without plaintext secrets) ordered newest first.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query fails.
+pub async fn list_enrollment_tokens(
+    pool: &PgPool,
+) -> Result<Vec<EnrollmentTokenSummary>, ApiError> {
     let rows = query::<Postgres>(
         r#"
         SELECT id, name, max_uses, used_count, expires_at, revoked_at, created_at
@@ -241,6 +268,11 @@ pub async fn list_enrollment_tokens(pool: &PgPool) -> Result<Vec<EnrollmentToken
     Ok(out)
 }
 
+/// Revokes an enrollment token by UUID.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no enrollment token exists with `id`.
 pub async fn revoke_enrollment_token(pool: &PgPool, id: Uuid) -> Result<(), ApiError> {
     let res = query::<Postgres>(
         "UPDATE enrollment_tokens SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1",
@@ -257,6 +289,13 @@ pub async fn revoke_enrollment_token(pool: &PgPool, id: Uuid) -> Result<(), ApiE
     Ok(())
 }
 
+/// Enrolls an agent using a valid enrollment token and signs the server handshake response.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] if the token is unknown, [`ApiError::Forbidden`] if the
+/// token is revoked/expired/exhausted or the agent is revoked, or [`ApiError::BadRequest`] if
+/// `agent_id` is empty.
 pub async fn enroll_agent(
     pool: &PgPool,
     raw_token: &str,
@@ -308,7 +347,7 @@ pub async fn enroll_agent(
         ));
     }
 
-    // Spec §3.2: block re-enrollment of revoked agent_id until admin deletes the revoked record.
+    // Spec Section 3.2: block re-enrollment of revoked agent_id until admin deletes the revoked record.
     if let Some(existing_revoked) =
         query::<Postgres>("SELECT revoked_at FROM agents WHERE agent_id = $1 FOR UPDATE")
             .bind(&req.agent_id)
@@ -329,9 +368,10 @@ pub async fn enroll_agent(
         .execute(&mut *tx)
         .await?;
 
-    let global_row = query::<Postgres>("SELECT config, version FROM agent_settings_global WHERE id = 1")
-        .fetch_one(&mut *tx)
-        .await?;
+    let global_row =
+        query::<Postgres>("SELECT config, version FROM agent_settings_global WHERE id = 1")
+            .fetch_one(&mut *tx)
+            .await?;
     let global_cfg_val: serde_json::Value = global_row.try_get("config")?;
     let global_cfg: AgentConfig = serde_json::from_value(global_cfg_val)
         .map_err(|e| ApiError::Internal(format!("corrupt global config: {e}")))?;
@@ -379,11 +419,13 @@ pub async fn enroll_agent(
     let ts = Utc::now().timestamp();
     let server_signature = sign_handshake(
         &identity.signing_key,
-        identity.server_id,
-        &req.agent_id,
-        &req.client_nonce,
-        ts,
-        &summary.config_version,
+        &HandshakeClaims {
+            server_id: identity.server_id,
+            agent_id: &req.agent_id,
+            client_nonce: &req.client_nonce,
+            timestamp_unix_secs: ts,
+            config_version: &summary.config_version,
+        },
     );
 
     let resp = EnrollResponse {
@@ -399,6 +441,11 @@ pub async fn enroll_agent(
     Ok((resp, summary))
 }
 
+/// Authenticates an enrolled agent handshake and returns the latest signed server config.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] if `req.agent_id` mismatches or the agent is revoked.
 pub async fn handshake_agent(
     pool: &PgPool,
     agent_id: &str,
@@ -442,11 +489,13 @@ pub async fn handshake_agent(
     let ts = now.timestamp();
     let server_signature = sign_handshake(
         &identity.signing_key,
-        identity.server_id,
-        agent_id,
-        &req.client_nonce,
-        ts,
-        &summary.config_version,
+        &HandshakeClaims {
+            server_id: identity.server_id,
+            agent_id,
+            client_nonce: &req.client_nonce,
+            timestamp_unix_secs: ts,
+            config_version: &summary.config_version,
+        },
     );
 
     Ok((
@@ -461,6 +510,11 @@ pub async fn handshake_agent(
     ))
 }
 
+/// Records an agent heartbeat and returns updated configuration if the agent's version lags.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] if the agent is missing or revoked.
 pub async fn record_heartbeat(
     pool: &PgPool,
     agent_id: &str,
@@ -526,6 +580,11 @@ pub async fn record_heartbeat(
     ))
 }
 
+/// Lists all enrolled agents along with their effective configuration and derived status.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying settings or agents fails.
 pub async fn list_agents(pool: &PgPool) -> Result<Vec<AgentSummary>, ApiError> {
     let global = get_global_settings(pool).await?;
     let rows = query::<Postgres>("SELECT * FROM agents ORDER BY enrolled_at DESC")
@@ -540,6 +599,12 @@ pub async fn list_agents(pool: &PgPool) -> Result<Vec<AgentSummary>, ApiError> {
     Ok(out)
 }
 
+/// Applies a JSON merge-patch to an agent's per-agent configuration overrides.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the agent does not exist or [`ApiError::Unprocessable`] if
+/// the resulting overrides or merged config fail validation.
 pub async fn patch_agent_config(
     pool: &PgPool,
     agent_id: &str,
@@ -586,6 +651,11 @@ pub async fn patch_agent_config(
     map_agent_row(&updated_row, &global.config, global.version, Utc::now())
 }
 
+/// Marks an agent as revoked so future control-plane requests are rejected with HTTP 401.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no agent exists with `agent_id`.
 pub async fn revoke_agent(pool: &PgPool, agent_id: &str) -> Result<AgentSummary, ApiError> {
     let global = get_global_settings(pool).await?;
     let row = query::<Postgres>(
@@ -604,6 +674,11 @@ pub async fn revoke_agent(pool: &PgPool, agent_id: &str) -> Result<AgentSummary,
     map_agent_row(&row, &global.config, global.version, Utc::now())
 }
 
+/// Permanently deletes an agent record by `agent_id`.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no agent exists with `agent_id`.
 pub async fn delete_agent(pool: &PgPool, agent_id: &str) -> Result<(), ApiError> {
     let res = query::<Postgres>("DELETE FROM agents WHERE agent_id = $1")
         .bind(agent_id)
@@ -613,92 +688,4 @@ pub async fn delete_agent(pool: &PgPool, agent_id: &str) -> Result<(), ApiError>
         return Err(ApiError::NotFound(format!("agent '{agent_id}' not found")));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn derived_status_follows_exact_spec_precedence_and_threshold() {
-        let now = Utc::now();
-        let mut cfg = AgentConfig::default(); // heartbeat_interval_secs = 15 -> threshold = max(60, 45) = 60
-
-        // 1. Revoked beats everything
-        assert_eq!(
-            compute_derived_status(Some(now), ReportedStatus::Healthy, now, &cfg, now),
-            DerivedAgentStatus::Revoked
-        );
-        assert_eq!(
-            compute_derived_status(Some(now), ReportedStatus::Offline, now, &cfg, now),
-            DerivedAgentStatus::Revoked
-        );
-
-        // 2. Offline beats stale/degraded/online
-        assert_eq!(
-            compute_derived_status(
-                None,
-                ReportedStatus::Offline,
-                now - Duration::seconds(500),
-                &cfg,
-                now
-            ),
-            DerivedAgentStatus::Offline
-        );
-
-        // 3. Stale when elapsed > max(60, hb * 3)
-        assert_eq!(
-            compute_derived_status(
-                None,
-                ReportedStatus::Healthy,
-                now - Duration::seconds(60),
-                &cfg,
-                now
-            ),
-            DerivedAgentStatus::Online
-        );
-        assert_eq!(
-            compute_derived_status(
-                None,
-                ReportedStatus::Healthy,
-                now - Duration::seconds(61),
-                &cfg,
-                now
-            ),
-            DerivedAgentStatus::Stale
-        );
-
-        // Dynamic threshold when heartbeat_interval_secs = 30 -> threshold = 90s
-        cfg.heartbeat_interval_secs = 30;
-        assert_eq!(
-            compute_derived_status(
-                None,
-                ReportedStatus::Degraded,
-                now - Duration::seconds(85),
-                &cfg,
-                now
-            ),
-            DerivedAgentStatus::Degraded
-        );
-        assert_eq!(
-            compute_derived_status(
-                None,
-                ReportedStatus::Degraded,
-                now - Duration::seconds(91),
-                &cfg,
-                now
-            ),
-            DerivedAgentStatus::Stale
-        );
-
-        // 4/5. Degraded vs Online
-        assert_eq!(
-            compute_derived_status(None, ReportedStatus::Degraded, now, &cfg, now),
-            DerivedAgentStatus::Degraded
-        );
-        assert_eq!(
-            compute_derived_status(None, ReportedStatus::Healthy, now, &cfg, now),
-            DerivedAgentStatus::Online
-        );
-    }
 }

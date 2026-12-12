@@ -5,14 +5,22 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx_core::error::Error as SqlxError;
 
+/// HTTP API error variants mapped to JSON status responses.
 #[derive(Debug)]
 pub enum ApiError {
+    /// HTTP 400 Bad Request.
     BadRequest(String),
+    /// HTTP 401 Unauthorized.
     Unauthorized(String),
+    /// HTTP 403 Forbidden.
     Forbidden(String),
+    /// HTTP 404 Not Found.
     NotFound(String),
+    /// HTTP 409 Conflict (e.g., unique constraint violation).
     Conflict(String),
+    /// HTTP 422 Unprocessable Entity with optional structured diagnostic details.
     Unprocessable(String, Option<Value>),
+    /// HTTP 500 Internal Server Error.
     Internal(String),
 }
 

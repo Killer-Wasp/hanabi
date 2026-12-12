@@ -9,12 +9,16 @@ use tokio::sync::mpsc;
 
 use crate::db::sinks::{SinkRecord, list_matching_enabled_sinks};
 
+/// Payload enqueued for asynchronous outbound sink delivery on newly opened alert clusters.
 #[derive(Debug, Clone)]
 pub struct SinkDeliveryJob {
+    /// Newly created alert cluster summary.
     pub cluster: ClusterSummary,
+    /// Triggering alert record.
     pub alert: AlertRecord,
 }
 
+/// Spawns the background sink delivery worker and returns its job channel sender.
 pub fn spawn_sinks_worker(pool: PgPool, client: reqwest::Client) -> mpsc::Sender<SinkDeliveryJob> {
     let (tx, mut rx) = mpsc::channel::<SinkDeliveryJob>(1024);
 
@@ -104,6 +108,7 @@ fn build_sink_payload(sink: &SinkRecord, job: &SinkDeliveryJob) -> serde_json::V
     }
 }
 
+/// Dispatches a synthetic connectivity test payload to `sink` and reports the HTTP outcome.
 pub async fn send_test_sink(client: &reqwest::Client, sink: &SinkRecord) -> SinkTestResponse {
     let payload = match sink.summary.sink_type {
         SinkType::Webhook => json!({

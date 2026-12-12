@@ -11,19 +11,43 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::EngineHandle;
 use crate::metrics::AgentMetrics;
 
-pub async fn sync_rules_once(
-    client: &reqwest::Client,
-    server_url: &str,
-    agent_secret: &str,
-    engine: &EngineHandle,
-    config_rx: &watch::Receiver<AgentConfig>,
-    metrics: &AgentMetrics,
-    revoked: &CancellationToken,
-) {
-    let endpoint = format!("{}/api/v1/agents/rules", server_url.trim_end_matches('/'));
-    let current_etag = engine.current_rule_version();
+/// Shared runtime context for control-plane rule sync and heartbeat loops.
+#[derive(Clone)]
+pub struct ControlContext {
+    /// HTTP client used to talk to `hanabi-server`.
+    pub client: reqwest::Client,
+    /// Base URL of `hanabi-server`.
+    pub server_url: String,
+    /// Agent bearer secret issued during enrollment.
+    pub agent_secret: String,
+    /// Atomic detection engine handle.
+    pub engine: EngineHandle,
+    /// Shared telemetry and health metrics.
+    pub metrics: Arc<AgentMetrics>,
+    /// Token cancelled when the agent is shutting down gracefully.
+    pub shutdown: CancellationToken,
+    /// Token cancelled when the server revokes the agent with HTTP 401.
+    pub revoked: CancellationToken,
+}
 
-    let mut req = client.get(&endpoint).bearer_auth(agent_secret);
+/// Shared state tracking agent configuration updates across heartbeats.
+#[derive(Clone)]
+pub struct HeartbeatState {
+    /// Watch sender broadcasting updated `AgentConfig` values.
+    pub config_tx: watch::Sender<AgentConfig>,
+    /// Current effective configuration version string.
+    pub active_config_version: Arc<RwLock<String>>,
+}
+
+/// Performs a single conditional rule-bundle pull (`If-None-Match`) and hot-reloads the engine.
+pub async fn sync_rules_once(ctx: &ControlContext, config_rx: &watch::Receiver<AgentConfig>) {
+    let endpoint = format!(
+        "{}/api/v1/agents/rules",
+        ctx.server_url.trim_end_matches('/')
+    );
+    let current_etag = ctx.engine.current_rule_version();
+
+    let mut req = ctx.client.get(&endpoint).bearer_auth(&ctx.agent_secret);
     if !current_etag.is_empty() {
         req = req.header(IF_NONE_MATCH, format!("\"{current_etag}\""));
     }
@@ -32,19 +56,20 @@ pub async fn sync_rules_once(
         Ok(resp) if resp.status() == StatusCode::NOT_MODIFIED => {}
         Ok(resp) if resp.status() == StatusCode::UNAUTHORIZED => {
             tracing::error!("rule sync received 401 Unauthorized; agent revoked");
-            revoked.cancel();
+            ctx.revoked.cancel();
         }
         Ok(resp) if resp.status().is_success() => {
             let bundle: RuleBundleResponse = match resp.json().await {
                 Ok(b) => b,
                 Err(err) => {
-                    metrics.set_degraded(format!("invalid rule bundle JSON: {err}"));
+                    ctx.metrics
+                        .set_degraded(format!("invalid rule bundle JSON: {err}"));
                     return;
                 }
             };
 
             let enable_correlation = config_rx.borrow().enable_correlation;
-            let engine_clone = engine.clone();
+            let engine_clone = ctx.engine.clone();
             let compile_res = tokio::task::spawn_blocking(move || {
                 engine_clone.reload_bundle(bundle.etag, bundle.rules, enable_correlation)
             })
@@ -52,79 +77,59 @@ pub async fn sync_rules_once(
 
             match compile_res {
                 Ok(Ok(())) => {
-                    metrics.clear_degraded();
+                    ctx.metrics.clear_degraded();
                 }
                 Ok(Err(err)) => {
                     tracing::error!("rule hot-reload failed (retaining previous engine): {err}");
-                    metrics.set_degraded(format!("rule compile error: {err}"));
+                    ctx.metrics
+                        .set_degraded(format!("rule compile error: {err}"));
                 }
                 Err(err) => {
-                    metrics.set_degraded(format!("rule compile task panicked: {err}"));
+                    ctx.metrics
+                        .set_degraded(format!("rule compile task panicked: {err}"));
                 }
             }
         }
         Ok(resp) => {
-            metrics.set_degraded(format!("rule sync HTTP {}", resp.status()));
+            ctx.metrics
+                .set_degraded(format!("rule sync HTTP {}", resp.status()));
         }
         Err(err) => {
-            metrics.set_degraded(format!("rule sync error: {err}"));
+            ctx.metrics.set_degraded(format!("rule sync error: {err}"));
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn run_rule_sync_loop(
-    client: reqwest::Client,
-    server_url: String,
-    agent_secret: String,
-    engine: EngineHandle,
-    mut config_rx: watch::Receiver<AgentConfig>,
-    metrics: Arc<AgentMetrics>,
-    shutdown: CancellationToken,
-    revoked: CancellationToken,
-) {
+/// Runs the periodic rule-bundle synchronization loop until shutdown or revocation.
+pub async fn run_rule_sync_loop(ctx: ControlContext, mut config_rx: watch::Receiver<AgentConfig>) {
     loop {
         let sync_secs = config_rx.borrow().sync_interval_secs;
         let sleep_dur = Duration::from_secs(sync_secs);
 
         tokio::select! {
-            _ = shutdown.cancelled() => return,
-            _ = revoked.cancelled() => return,
+            _ = ctx.shutdown.cancelled() => return,
+            _ = ctx.revoked.cancelled() => return,
             res = config_rx.changed() => {
                 if res.is_err() {
                     return;
                 }
             }
             _ = tokio::time::sleep(sleep_dur) => {
-                sync_rules_once(
-                    &client,
-                    &server_url,
-                    &agent_secret,
-                    &engine,
-                    &config_rx,
-                    &metrics,
-                    &revoked,
-                ).await;
+                sync_rules_once(&ctx, &config_rx).await;
             }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn send_heartbeat_once(
-    client: &reqwest::Client,
-    server_url: &str,
-    agent_secret: &str,
-    engine: &EngineHandle,
-    config_tx: &watch::Sender<AgentConfig>,
-    active_config_version: &RwLock<String>,
-    metrics: &AgentMetrics,
-    revoked: &CancellationToken,
-    force_offline: bool,
-) {
-    let endpoint = format!("{}/api/v1/agents/heartbeat", server_url.trim_end_matches('/'));
-    let snap = metrics.snapshot(force_offline);
-    let current_cfg_ver = active_config_version
+/// Sends a single heartbeat to `hanabi-server` and applies any returned configuration updates.
+pub async fn send_heartbeat_once(ctx: &ControlContext, hb: &HeartbeatState, force_offline: bool) {
+    let endpoint = format!(
+        "{}/api/v1/agents/heartbeat",
+        ctx.server_url.trim_end_matches('/')
+    );
+    let snap = ctx.metrics.snapshot(force_offline);
+    let current_cfg_ver = hb
+        .active_config_version
         .read()
         .map(|g| g.clone())
         .unwrap_or_default();
@@ -134,7 +139,7 @@ pub async fn send_heartbeat_once(
         uptime_secs: snap.uptime_secs,
         binary_version: env!("CARGO_PKG_VERSION").to_string(),
         config_version: current_cfg_ver,
-        rule_version: engine.current_rule_version(),
+        rule_version: ctx.engine.current_rule_version(),
         eps: snap.eps,
         alerts_per_min: snap.alerts_per_min,
         events_total: snap.events_total,
@@ -146,9 +151,10 @@ pub async fn send_heartbeat_once(
         last_error: snap.last_error,
     };
 
-    match client
+    match ctx
+        .client
         .post(&endpoint)
-        .bearer_auth(agent_secret)
+        .bearer_auth(&ctx.agent_secret)
         .json(&req)
         .send()
         .await
@@ -156,35 +162,37 @@ pub async fn send_heartbeat_once(
         Ok(resp) if resp.status() == StatusCode::UNAUTHORIZED => {
             if !force_offline {
                 tracing::error!("heartbeat received 401 Unauthorized; agent revoked");
-                revoked.cancel();
+                ctx.revoked.cancel();
             }
         }
         Ok(resp) if resp.status().is_success() => {
             if force_offline {
                 return;
             }
-            if let Ok(hb) = resp.json::<HeartbeatResponse>().await
-                && let Some(new_cfg) = hb.config
+            if let Ok(hb_resp) = resp.json::<HeartbeatResponse>().await
+                && let Some(new_cfg) = hb_resp.config
             {
-                let old_corr = config_tx.borrow().enable_correlation;
+                let old_corr = hb.config_tx.borrow().enable_correlation;
                 let new_corr = new_cfg.enable_correlation;
-                let _ = config_tx.send(new_cfg);
-                if let Ok(mut guard) = active_config_version.write() {
-                    *guard = hb.config_version;
+                let _ = hb.config_tx.send(new_cfg);
+                if let Ok(mut guard) = hb.active_config_version.write() {
+                    *guard = hb_resp.config_version;
                 }
                 if old_corr != new_corr {
-                    let eng = engine.clone();
+                    let eng = ctx.engine.clone();
                     match tokio::task::spawn_blocking(move || {
                         eng.recompile_for_correlation(new_corr)
                     })
                     .await
                     {
-                        Ok(Ok(())) => metrics.clear_degraded(),
+                        Ok(Ok(())) => ctx.metrics.clear_degraded(),
                         Ok(Err(e)) => {
-                            metrics.set_degraded(format!("correlation recompile error: {e}"));
+                            ctx.metrics
+                                .set_degraded(format!("correlation recompile error: {e}"));
                         }
                         Err(e) => {
-                            metrics.set_degraded(format!("correlation recompile panic: {e}"));
+                            ctx.metrics
+                                .set_degraded(format!("correlation recompile panic: {e}"));
                         }
                     }
                 }
@@ -199,43 +207,26 @@ pub async fn send_heartbeat_once(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Runs the periodic heartbeat loop until shutdown or revocation.
 pub async fn run_heartbeat_loop(
-    client: reqwest::Client,
-    server_url: String,
-    agent_secret: String,
-    engine: EngineHandle,
-    config_tx: watch::Sender<AgentConfig>,
+    ctx: ControlContext,
+    hb: HeartbeatState,
     mut config_rx: watch::Receiver<AgentConfig>,
-    active_config_version: Arc<RwLock<String>>,
-    metrics: Arc<AgentMetrics>,
-    shutdown: CancellationToken,
-    revoked: CancellationToken,
 ) {
     loop {
         let hb_secs = config_rx.borrow().heartbeat_interval_secs;
         let sleep_dur = Duration::from_secs(hb_secs);
 
         tokio::select! {
-            _ = shutdown.cancelled() => return,
-            _ = revoked.cancelled() => return,
+            _ = ctx.shutdown.cancelled() => return,
+            _ = ctx.revoked.cancelled() => return,
             res = config_rx.changed() => {
                 if res.is_err() {
                     return;
                 }
             }
             _ = tokio::time::sleep(sleep_dur) => {
-                send_heartbeat_once(
-                    &client,
-                    &server_url,
-                    &agent_secret,
-                    &engine,
-                    &config_tx,
-                    &active_config_version,
-                    &metrics,
-                    &revoked,
-                    false,
-                ).await;
+                send_heartbeat_once(&ctx, &hb, false).await;
             }
         }
     }

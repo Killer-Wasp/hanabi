@@ -4,14 +4,22 @@ use flate2::read::GzDecoder;
 use serde_json::Value;
 use thiserror::Error;
 
+/// Errors returned when unwrapping raw or gzipped ingest payloads.
 #[derive(Debug, Error)]
 pub enum EnvelopeError {
+    /// Decompressing a gzip-framed payload failed.
     #[error("failed to gunzip payload: {0}")]
     Gzip(#[from] std::io::Error),
+    /// Decompressed bytes were not valid UTF-8.
     #[error("payload is not valid UTF-8: {0}")]
     Utf8(#[from] std::string::FromUtf8Error),
 }
 
+/// Unwraps raw, NDJSON, JSON-array, or gzip-compressed byte payloads into individual log lines.
+///
+/// # Errors
+///
+/// Returns [`EnvelopeError`] if gzip decompression or UTF-8 decoding fails.
 pub fn unwrap_payload(bytes: &[u8]) -> Result<Vec<String>, EnvelopeError> {
     if bytes.is_empty() {
         return Ok(Vec::new());
@@ -49,41 +57,4 @@ pub fn unwrap_payload(bytes: &[u8]) -> Result<Vec<String>, EnvelopeError> {
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
-    use std::io::Write;
-
-    fn gzip_bytes(data: &[u8]) -> Vec<u8> {
-        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-        enc.write_all(data).unwrap();
-        enc.finish().unwrap()
-    }
-
-    #[test]
-    fn unwraps_ndjson_and_json_arrays_with_or_without_gzip() {
-        let ndjson = b"{\"a\":1}\n\n{\"a\":2}\n";
-        assert_eq!(unwrap_payload(ndjson).unwrap(), vec!["{\"a\":1}", "{\"a\":2}"]);
-
-        let gz_ndjson = gzip_bytes(ndjson);
-        assert_eq!(
-            unwrap_payload(&gz_ndjson).unwrap(),
-            vec!["{\"a\":1}", "{\"a\":2}"]
-        );
-
-        let arr = br#"[{"x":1},{"x":2}]"#;
-        assert_eq!(unwrap_payload(arr).unwrap(), vec!["{\"x\":1}", "{\"x\":2}"]);
-
-        let gz_arr = gzip_bytes(arr);
-        assert_eq!(
-            unwrap_payload(&gz_arr).unwrap(),
-            vec!["{\"x\":1}", "{\"x\":2}"]
-        );
-
-        assert!(unwrap_payload(b"   \n ").unwrap().is_empty());
-    }
 }

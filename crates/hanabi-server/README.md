@@ -1,0 +1,133 @@
+# hanabi-server
+
+Axum HTTP control plane backed by PostgreSQL (`sqlx`) handling agent enrollment and Ed25519 handshakes, Sigma rule CRUD/linting/dry-run testing, alert ingestion and 15-minute window clustering, SSE live streaming, ATT&CK coverage computation, stale-agent sweeps, and outbound alert sinks.
+
+## Layout
+
+```text
+crates/hanabi-server/
+├── Cargo.toml
+├── Dockerfile
+├── README.md
+├── migrations/
+│   └── 0001_initial_schema.sql
+├── src/
+│   ├── main.rs            # CLI/env entrypoint, DB init, HTTP server startup
+│   ├── lib.rs             # AppState, build_app, build_state_and_workers
+│   ├── config.rs          # ServerConfig (clap CLI + env vars)
+│   ├── auth.rs            # Bearer token authentication extractors
+│   ├── error.rs           # ApiError -> HTTP response mapping
+│   ├── sigma_service.rs   # Sigma linting, dry-run rule testing, ATT&CK coverage
+│   ├── sinks_worker.rs    # Background outbound webhook/sink delivery worker
+│   ├── stale_sweep.rs     # Periodic stale-agent sweep task
+│   ├── db/
+│   │   ├── mod.rs         # Embedded sqlx migrator, DB bootstrap, starter rule seeding
+│   │   ├── agents.rs      # Agent registry, status derivation, settings, tokens
+│   │   ├── alerts.rs      # Alert ingestion, 15-minute cluster bucketing, dispositions
+│   │   ├── rules.rs       # Rule CRUD and deterministic ETag bundle computation
+│   │   └── sinks.rs       # Outbound sink CRUD and severity ranking
+│   └── routes/
+│       ├── mod.rs         # Axum router wiring and optional static SPA fallback
+│       ├── agent_cp.rs    # Agent enrollment, handshake, rule bundle, alerts, heartbeat
+│       ├── alerts.rs      # Cluster listing/detail/disposition and SSE event stream
+│       ├── management.rs  # Server identity, enrollment tokens, fleet, settings, sinks
+│       └── rules.rs       # Rule CRUD, lint, dry-run test, ATT&CK coverage
+└── tests/
+    ├── db_agents.rs
+    ├── db_alerts.rs
+    ├── db_rules.rs
+    ├── db_sinks.rs
+    ├── sigma_service.rs
+    └── e2e.rs
+```
+
+## Configuration
+
+Configured via CLI flags or environment variables in `ServerConfig`:
+
+| CLI Flag | Environment Variable | Default | Description |
+| --- | --- | --- | --- |
+| `--database-url` | `HANABI_DATABASE_URL` | Required (or `DATABASE_URL`) | Primary PostgreSQL connection URL |
+| `--fallback-database-url` | `DATABASE_URL` | None | Fallback PostgreSQL connection URL |
+| `--listen` | `HANABI_LISTEN` | `0.0.0.0:8080` | HTTP bind address |
+| `--rules-dir` | `HANABI_RULES_DIR` | `./rules` | Directory of starter Sigma rule packs seeded when DB is empty |
+| `--server-signing-key` | `HANABI_SERVER_SIGNING_KEY` | Auto-generated | Optional base64-encoded Ed25519 signing key seed |
+| `--bootstrap-enrollment-token` | `HANABI_BOOTSTRAP_ENROLLMENT_TOKEN` | None | Optional initial enrollment token seeded on startup |
+| `--web-dist-dir` | `HANABI_WEB_DIST_DIR` | None | Optional built frontend directory served as fallback |
+| `--stale-sweep-secs` | `HANABI_STALE_SWEEP_SECS` | `15` | Interval in seconds between stale-agent sweep checks |
+
+## HTTP API Endpoints
+
+### Health
+- `GET /healthz`
+
+### Agent Control Plane
+- `POST /api/v1/agents/enroll`
+- `POST /api/v1/agents/handshake`
+- `GET /api/v1/agents/rules`
+- `POST /api/v1/agents/alerts`
+- `POST /api/v1/agents/heartbeat`
+
+### Management & Fleet
+- `GET /api/v1/server/identity`
+- `GET /api/v1/enrollment-tokens`
+- `POST /api/v1/enrollment-tokens`
+- `DELETE /api/v1/enrollment-tokens/{id}`
+- `GET /api/v1/agents/settings`
+- `PUT /api/v1/agents/settings`
+- `GET /api/v1/agents`
+- `PATCH /api/v1/agents/{agent_id}/config`
+- `POST /api/v1/agents/{agent_id}/revoke`
+- `DELETE /api/v1/agents/{agent_id}`
+
+### Clusters & SSE
+- `GET /api/v1/clusters`
+- `GET /api/v1/clusters/{id}`
+- `PATCH /api/v1/clusters/{id}/disposition`
+- `GET /api/v1/stream/events`
+
+### Rules & ATT&CK Coverage
+- `GET /api/v1/rules`
+- `POST /api/v1/rules`
+- `PUT /api/v1/rules/{id}`
+- `DELETE /api/v1/rules/{id}`
+- `POST /api/v1/rules/lint`
+- `POST /api/v1/rules/test`
+- `GET /api/v1/coverage`
+
+### Outbound Sinks
+- `GET /api/v1/sinks`
+- `POST /api/v1/sinks`
+- `PUT /api/v1/sinks/{id}`
+- `DELETE /api/v1/sinks/{id}`
+- `POST /api/v1/sinks/{id}/test`
+
+## Running & Docker
+
+Run locally against a running PostgreSQL instance:
+
+```sh
+HANABI_DATABASE_URL=postgres://hanabi:hanabi@localhost:5432/hanabi cargo run -p hanabi-server
+```
+
+Build the container image from the **workspace root** (the Dockerfile copies workspace manifests, `crates/`, and `rules/`):
+
+```sh
+docker build -f crates/hanabi-server/Dockerfile -t hanabi-server .
+```
+
+The root `docker-compose.yml` references `crates/hanabi-server/Dockerfile` under `services.hanabi-server`.
+
+## Testing
+
+All tests live under `crates/hanabi-server/tests/`:
+- `db_agents.rs`: Agent status derivation precedence and heartbeat staleness thresholds
+- `db_alerts.rs`: 15-minute alert cluster bucketing
+- `db_rules.rs`: Deterministic rule bundle ETag computation
+- `db_sinks.rs`: Severity level ranking
+- `sigma_service.rs`: Sigma YAML linting, dry-run rule testing, and ATT&CK coverage calculation
+- `e2e.rs`: Full end-to-end server + agent lifecycle and detection pipeline test (runs when `HANABI_TEST_DATABASE_URL` is set; skips cleanly when unset)
+
+```sh
+cargo test -p hanabi-server
+```

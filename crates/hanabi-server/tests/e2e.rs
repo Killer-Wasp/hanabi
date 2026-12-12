@@ -16,8 +16,8 @@ use hanabi_common::dto::{
     AgentSummary, ClusterStatus, CoverageResponse, CoverageStatus, CreateEnrollmentTokenRequest,
     CreateEnrollmentTokenResponse, CreateRuleRequest, CreateSinkRequest, DerivedAgentStatus,
     EnrollRequest, PaginatedClustersResponse, RuleBundleResponse, RuleSummary, RuleTestRequest,
-    RuleTestResponse, ServerIdentityResponse, SinkSummary, SinkTestResponse, SinkType,
-    SourceType, UpdateRuleRequest,
+    RuleTestResponse, ServerIdentityResponse, SinkSummary, SinkTestResponse, SinkType, SourceType,
+    UpdateRuleRequest,
 };
 use hanabi_server::config::ServerConfig;
 use hanabi_server::db::{embedded_migrator, init_db};
@@ -467,10 +467,13 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
     let wh_app = Router::new()
         .route(
             "/hook",
-            post(|State(hits): State<Arc<Mutex<Vec<Value>>>>, axum::Json(body): axum::Json<Value>| async move {
-                hits.lock().unwrap().push(body);
-                StatusCode::OK
-            }),
+            post(
+                |State(hits): State<Arc<Mutex<Vec<Value>>>>,
+                 axum::Json(body): axum::Json<Value>| async move {
+                    hits.lock().unwrap().push(body);
+                    StatusCode::OK
+                },
+            ),
         )
         .with_state(wh_bg);
     let wh_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -508,13 +511,22 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
     webhook_hits.lock().unwrap().clear();
 
     // Send fixtures through agent /ingest & /v1/logs (beats-windows sent TWICE to prove clustering).
-    let beats_raw = std::fs::read_to_string(repo_root().join("fixtures/beats-windows.ndjson")).unwrap();
+    let beats_raw =
+        std::fs::read_to_string(repo_root().join("fixtures/beats-windows.ndjson")).unwrap();
     let cef_raw = std::fs::read_to_string(repo_root().join("fixtures/cef-firewall.log")).unwrap();
-    let syslog_raw = std::fs::read_to_string(repo_root().join("fixtures/linux-syslog.log")).unwrap();
-    let malformed_raw = std::fs::read_to_string(repo_root().join("fixtures/malformed.log")).unwrap();
+    let syslog_raw =
+        std::fs::read_to_string(repo_root().join("fixtures/linux-syslog.log")).unwrap();
+    let malformed_raw =
+        std::fs::read_to_string(repo_root().join("fixtures/malformed.log")).unwrap();
     let otlp_raw = std::fs::read_to_string(repo_root().join("fixtures/otlp-logs.json")).unwrap();
 
-    for payload in [&beats_raw, &beats_raw, &cef_raw, &syslog_raw, &malformed_raw] {
+    for payload in [
+        &beats_raw,
+        &beats_raw,
+        &cef_raw,
+        &syslog_raw,
+        &malformed_raw,
+    ] {
         let r = client
             .post(format!("{agent_base}/ingest"))
             .body(payload.clone())
@@ -537,7 +549,8 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
         let c = client.clone();
         let u = format!("{base_url}/api/v1/clusters");
         async move {
-            let page: PaginatedClustersResponse = c.get(&u).send().await.unwrap().json().await.unwrap();
+            let page: PaginatedClustersResponse =
+                c.get(&u).send().await.unwrap().json().await.unwrap();
             page.total >= 8
         }
     })
@@ -755,13 +768,13 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
         SourceArg::File,
         Some(repo_root().join("fixtures/cloudtrail.ndjson")),
     );
-    let file_exit = run_agent(file_cli, CancellationToken::new())
-        .await
-        .unwrap();
+    let file_exit = run_agent(file_cli, CancellationToken::new()).await.unwrap();
     assert_eq!(file_exit, AgentExitReason::GracefulShutdown);
 
     let ct_clusters: PaginatedClustersResponse = client
-        .get(format!("{base_url}/api/v1/clusters?severity=critical&q=ConsoleLogin"))
+        .get(format!(
+            "{base_url}/api/v1/clusters?severity=critical&q=ConsoleLogin"
+        ))
         .send()
         .await
         .unwrap()

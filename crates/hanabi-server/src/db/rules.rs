@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 use crate::sigma_service::extract_rule_metadata;
 
+/// Computes the deterministic SHA-256 ETag for a rule bundle independent of input slice order.
 pub fn compute_rules_etag(items: &[RuleBundleItem]) -> String {
     let mut pairs: Vec<(Uuid, i64)> = items.iter().map(|r| (r.id, r.version)).collect();
     pairs.sort_by_key(|(id, _)| *id);
@@ -41,6 +42,11 @@ fn map_rule_row(row: &PgRow) -> Result<RuleSummary, ApiError> {
     })
 }
 
+/// Lists all stored Sigma rules ordered by pack name and title.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query or row mapping fails.
 pub async fn list_rules(pool: &PgPool) -> Result<Vec<RuleSummary>, ApiError> {
     let rows = query::<Postgres>("SELECT * FROM rules ORDER BY pack_name ASC, title ASC")
         .fetch_all(pool)
@@ -52,6 +58,11 @@ pub async fn list_rules(pool: &PgPool) -> Result<Vec<RuleSummary>, ApiError> {
     Ok(out)
 }
 
+/// Fetches a single Sigma rule by database UUID.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no rule exists with `id`, or a database error on query failure.
 pub async fn get_rule(pool: &PgPool, id: Uuid) -> Result<RuleSummary, ApiError> {
     let row = query::<Postgres>("SELECT * FROM rules WHERE id = $1")
         .bind(id)
@@ -61,6 +72,11 @@ pub async fn get_rule(pool: &PgPool, id: Uuid) -> Result<RuleSummary, ApiError> 
     map_rule_row(&row)
 }
 
+/// Fetches all Sigma rules matching any UUID in `ids`.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query or row mapping fails.
 pub async fn get_rules_by_ids(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<RuleSummary>, ApiError> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -76,6 +92,11 @@ pub async fn get_rules_by_ids(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<RuleSum
     Ok(out)
 }
 
+/// Returns all enabled Sigma rules and their deterministic bundle ETag.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query fails.
 pub async fn list_enabled_rules_bundle(pool: &PgPool) -> Result<RuleBundleResponse, ApiError> {
     let rows = query::<Postgres>(
         "SELECT id, sigma_id, yaml_content, version FROM rules WHERE enabled = TRUE ORDER BY id ASC",
@@ -96,6 +117,11 @@ pub async fn list_enabled_rules_bundle(pool: &PgPool) -> Result<RuleBundleRespon
     Ok(RuleBundleResponse { etag, rules })
 }
 
+/// Validates and inserts a new Sigma rule into the database.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unprocessable`] if YAML validation fails, or a database error on insert failure.
 pub async fn create_rule(pool: &PgPool, req: CreateRuleRequest) -> Result<RuleSummary, ApiError> {
     let meta = extract_rule_metadata(&req.yaml_content).map_err(|diags| {
         let details = serde_json::to_value(diags).ok();
@@ -133,6 +159,12 @@ pub async fn create_rule(pool: &PgPool, req: CreateRuleRequest) -> Result<RuleSu
     map_rule_row(&row)
 }
 
+/// Updates an existing Sigma rule, bumping its revision version.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if `id` does not exist, or [`ApiError::Unprocessable`] if the
+/// updated YAML fails validation.
 pub async fn update_rule(
     pool: &PgPool,
     id: Uuid,
@@ -186,6 +218,11 @@ pub async fn update_rule(
     map_rule_row(&row)
 }
 
+/// Deletes a Sigma rule by UUID.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no rule exists with `id`.
 pub async fn delete_rule(pool: &PgPool, id: Uuid) -> Result<(), ApiError> {
     let res = query::<Postgres>("DELETE FROM rules WHERE id = $1")
         .bind(id)
@@ -195,61 +232,4 @@ pub async fn delete_rule(pool: &PgPool, id: Uuid) -> Result<(), ApiError> {
         return Err(ApiError::NotFound(format!("rule {id} not found")));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn etag_is_deterministic_and_changes_on_version_bump() {
-        let id1 = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
-        let id2 = Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap();
-
-        let a = vec![
-            RuleBundleItem {
-                id: id2,
-                sigma_id: "b".into(),
-                yaml_content: "".into(),
-                version: 1,
-            },
-            RuleBundleItem {
-                id: id1,
-                sigma_id: "a".into(),
-                yaml_content: "".into(),
-                version: 1,
-            },
-        ];
-        let b = vec![
-            RuleBundleItem {
-                id: id1,
-                sigma_id: "a".into(),
-                yaml_content: "".into(),
-                version: 1,
-            },
-            RuleBundleItem {
-                id: id2,
-                sigma_id: "b".into(),
-                yaml_content: "".into(),
-                version: 1,
-            },
-        ];
-        assert_eq!(compute_rules_etag(&a), compute_rules_etag(&b));
-
-        let c = vec![
-            RuleBundleItem {
-                id: id1,
-                sigma_id: "a".into(),
-                yaml_content: "".into(),
-                version: 2,
-            },
-            RuleBundleItem {
-                id: id2,
-                sigma_id: "b".into(),
-                yaml_content: "".into(),
-                version: 1,
-            },
-        ];
-        assert_ne!(compute_rules_etag(&a), compute_rules_etag(&c));
-    }
 }

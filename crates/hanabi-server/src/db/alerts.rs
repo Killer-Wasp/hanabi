@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::error::ApiError;
 
+/// Computes the cluster window start (15-minute UTC floor) and deterministic SHA-256 cluster key.
 pub fn compute_cluster_bucket(
     rule_id: Uuid,
     entity_key: &str,
@@ -69,6 +70,11 @@ fn map_alert_row(row: &PgRow) -> Result<AlertRecord, ApiError> {
     })
 }
 
+/// Persists a batch of alerts and upserts their corresponding 15-minute alert clusters.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if any database transaction or insert fails.
 pub async fn ingest_alert_batch(
     pool: &PgPool,
     agent_id: &str,
@@ -148,13 +154,20 @@ pub async fn ingest_alert_batch(
     Ok(results)
 }
 
+/// Filter and pagination parameters for listing alert clusters.
 #[derive(Debug, Default)]
 pub struct ClusterListFilter {
+    /// Optional cluster status filter (`open`, `investigating`, `true_positive`, etc.).
     pub status: Option<String>,
+    /// Optional exact severity filter.
     pub severity: Option<String>,
+    /// Optional rule UUID filter.
     pub rule_id: Option<Uuid>,
+    /// Optional case-insensitive substring filter over entity key and rule title.
     pub q: Option<String>,
+    /// Maximum rows to return (clamped to `1..=200`).
     pub limit: i64,
+    /// Pagination offset (clamped to `>= 0`).
     pub offset: i64,
 }
 
@@ -198,6 +211,11 @@ fn push_cluster_filters<'a>(qb: &mut QueryBuilder<'a, Postgres>, filter: &'a Clu
     }
 }
 
+/// Lists alert clusters matching `filter` ordered by most recently seen.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query or row mapping fails.
 pub async fn list_clusters(
     pool: &PgPool,
     filter: ClusterListFilter,
@@ -230,7 +248,15 @@ pub async fn list_clusters(
     })
 }
 
-pub async fn get_cluster_detail(pool: &PgPool, id: Uuid) -> Result<ClusterDetailResponse, ApiError> {
+/// Fetches a single alert cluster and up to 100 of its most recent alert events.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no cluster exists with `id`.
+pub async fn get_cluster_detail(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<ClusterDetailResponse, ApiError> {
     let cluster_row = query::<Postgres>("SELECT * FROM alert_clusters WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
@@ -253,6 +279,11 @@ pub async fn get_cluster_detail(pool: &PgPool, id: Uuid) -> Result<ClusterDetail
     Ok(ClusterDetailResponse { cluster, alerts })
 }
 
+/// Updates the triage disposition status and optional note for a cluster.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if no cluster exists with `id`.
 pub async fn update_cluster_disposition(
     pool: &PgPool,
     id: Uuid,
@@ -276,30 +307,4 @@ pub async fn update_cluster_disposition(
     .ok_or_else(|| ApiError::NotFound(format!("cluster {id} not found")))?;
 
     map_cluster_row(&row)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-
-    #[test]
-    fn cluster_bucket_groups_events_in_same_15_min_window() {
-        let rule_id = Uuid::parse_str("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa").unwrap();
-        let t1 = Utc.with_ymd_and_hms(2026, 12, 12, 10, 1, 5).unwrap();
-        let t2 = Utc.with_ymd_and_hms(2026, 12, 12, 10, 14, 59).unwrap();
-        let t3 = Utc.with_ymd_and_hms(2026, 12, 12, 10, 15, 0).unwrap();
-
-        let (w1, k1) = compute_cluster_bucket(rule_id, "win-01", t1);
-        let (w2, k2) = compute_cluster_bucket(rule_id, "win-01", t2);
-        let (w3, k3) = compute_cluster_bucket(rule_id, "win-01", t3);
-        let (_, k_other_host) = compute_cluster_bucket(rule_id, "win-02", t1);
-
-        assert_eq!(w1, Utc.with_ymd_and_hms(2026, 12, 12, 10, 0, 0).unwrap());
-        assert_eq!(w1, w2);
-        assert_eq!(k1, k2);
-        assert_eq!(w3, Utc.with_ymd_and_hms(2026, 12, 12, 10, 15, 0).unwrap());
-        assert_ne!(k1, k3);
-        assert_ne!(k1, k_other_host);
-    }
 }

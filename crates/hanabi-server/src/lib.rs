@@ -1,10 +1,20 @@
+//! Axum control-plane server and PostgreSQL persistence layer for Hanabi.
+
+/// Bearer token extraction and agent authentication extractors.
 pub mod auth;
+/// CLI flags and environment variable configuration for `hanabi-server`.
 pub mod config;
+/// PostgreSQL schema migrations, bootstrapping, and query modules.
 pub mod db;
+/// Unified HTTP API error type and SQLx conversion.
 pub mod error;
+/// Axum HTTP route handlers and router wiring.
 pub mod routes;
+/// Sigma YAML linting, dry-run rule testing, and ATT&CK coverage services.
 pub mod sigma_service;
+/// Asynchronous outbound webhook and Splunk HEC delivery worker.
 pub mod sinks_worker;
+/// Periodic background sweep emitting SSE events for stale agents.
 pub mod stale_sweep;
 
 use std::path::PathBuf;
@@ -21,19 +31,31 @@ use crate::db::{ServerIdentity, bootstrap_server_state};
 use crate::sinks_worker::{SinkDeliveryJob, spawn_sinks_worker};
 use crate::stale_sweep::spawn_stale_sweep;
 
+/// Shared application state injected into Axum request handlers.
 #[derive(Clone)]
 pub struct AppState {
+    /// PostgreSQL connection pool.
     pub pool: PgPool,
+    /// Server UUID and Ed25519 signing identity.
     pub identity: ServerIdentity,
+    /// Broadcast channel for real-time SSE alert cluster and agent status events.
     pub sse_tx: broadcast::Sender<SseEvent>,
+    /// Queue sender for background outbound sink deliveries.
     pub sink_tx: mpsc::Sender<SinkDeliveryJob>,
+    /// Shared HTTP client for outbound sink test and delivery requests.
     pub http_client: reqwest::Client,
 }
 
+/// Builds the full Axum [`Router`] with all API routes and optional static SPA fallback.
 pub fn build_app(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
     routes::build_router(state, web_dist_dir)
 }
 
+/// Bootstraps database identity/rules, spawns background workers, and constructs [`AppState`].
+///
+/// # Errors
+///
+/// Returns an error if server state bootstrapping or HTTP client initialization fails.
 pub async fn build_state_and_workers(
     pool: PgPool,
     cfg: &ServerConfig,

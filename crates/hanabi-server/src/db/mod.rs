@@ -1,6 +1,10 @@
+/// Agent registry, enrollment token, and settings database queries.
 pub mod agents;
+/// Alert ingestion, 15-minute clustering, and disposition queries.
 pub mod alerts;
+/// Sigma rule CRUD and active bundle queries.
 pub mod rules;
+/// Outbound alert sink persistence queries.
 pub mod sinks;
 
 use std::borrow::Cow;
@@ -23,13 +27,18 @@ use walkdir::WalkDir;
 use crate::config::ServerConfig;
 use crate::sigma_service::extract_rule_metadata;
 
+/// Server UUID and Ed25519 keypair used to sign agent enrollment and handshake responses.
 #[derive(Clone)]
 pub struct ServerIdentity {
+    /// Unique identifier of this server instance.
     pub server_id: Uuid,
+    /// Base64-encoded Ed25519 verifying key.
     pub server_pubkey: String,
+    /// Ed25519 signing key.
     pub signing_key: SigningKey,
 }
 
+/// Returns the embedded SQLx migrator containing the server schema migrations.
 pub fn embedded_migrator() -> Migrator {
     Migrator {
         migrations: Cow::Owned(vec![Migration::new(
@@ -43,6 +52,11 @@ pub fn embedded_migrator() -> Migrator {
     }
 }
 
+/// Connects to PostgreSQL at `database_url`, runs embedded migrations, and returns the pool.
+///
+/// # Errors
+///
+/// Returns an error if connecting to PostgreSQL or applying migrations fails.
 pub async fn init_db(database_url: &str) -> anyhow::Result<PgPool> {
     let pool = PgPoolOptions::new()
         .max_connections(20)
@@ -52,6 +66,11 @@ pub async fn init_db(database_url: &str) -> anyhow::Result<PgPool> {
     Ok(pool)
 }
 
+/// Ensures server identity, global settings, bootstrap token, and starter rules are initialized.
+///
+/// # Errors
+///
+/// Returns an error if any database query or starter rule file read fails.
 pub async fn bootstrap_server_state(
     pool: &PgPool,
     cfg: &ServerConfig,
@@ -253,6 +272,9 @@ async fn seed_rules_if_empty(pool: &PgPool, rules_dir: &Path) -> anyhow::Result<
         seeded += 1;
     }
 
-    tracing::info!("seeded {seeded} starter Sigma rules from {}", rules_dir.display());
+    tracing::info!(
+        "seeded {seeded} starter Sigma rules from {}",
+        rules_dir.display()
+    );
     Ok(())
 }

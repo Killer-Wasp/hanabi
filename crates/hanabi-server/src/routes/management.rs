@@ -19,6 +19,7 @@ use crate::db::sinks::{create_sink, delete_sink, get_sink_record, list_sinks, up
 use crate::error::ApiError;
 use crate::sinks_worker::send_test_sink;
 
+/// `GET /api/v1/server/identity` handler returning the server's UUID and Ed25519 public key.
 pub async fn get_server_identity(State(state): State<AppState>) -> impl IntoResponse {
     Json(ServerIdentityResponse {
         server_id: state.identity.server_id,
@@ -26,11 +27,21 @@ pub async fn get_server_identity(State(state): State<AppState>) -> impl IntoResp
     })
 }
 
+/// `GET /api/v1/enrollment-tokens` handler listing enrollment tokens.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
 pub async fn list_tokens(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     let tokens = list_enrollment_tokens(&state.pool).await?;
     Ok(Json(tokens))
 }
 
+/// `POST /api/v1/enrollment-tokens` handler creating a new enrollment token.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if request validation or database insertion fails.
 pub async fn create_token(
     State(state): State<AppState>,
     Json(req): Json<CreateEnrollmentTokenRequest>,
@@ -39,6 +50,11 @@ pub async fn create_token(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
+/// `DELETE /api/v1/enrollment-tokens/{id}` handler revoking an enrollment token.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the token does not exist.
 pub async fn delete_token(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -47,11 +63,21 @@ pub async fn delete_token(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `GET /api/v1/agents/settings` handler returning global agent configuration.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
 pub async fn get_settings(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     let settings = get_global_settings(&state.pool).await?;
     Ok(Json(settings))
 }
 
+/// `PUT /api/v1/agents/settings` handler validating and updating global agent configuration.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if validation or database update fails.
 pub async fn put_settings(
     State(state): State<AppState>,
     Json(cfg): Json<AgentConfig>,
@@ -60,11 +86,21 @@ pub async fn put_settings(
     Ok(Json(updated))
 }
 
+/// `GET /api/v1/agents` handler listing all enrolled agents.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
 pub async fn get_agents(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     let agents = list_agents(&state.pool).await?;
     Ok(Json(agents))
 }
 
+/// `PATCH /api/v1/agents/{agent_id}/config` handler patching per-agent config overrides.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the agent is missing or validation fails.
 pub async fn patch_config(
     State(state): State<AppState>,
     Path(agent_id): Path<String>,
@@ -74,6 +110,11 @@ pub async fn patch_config(
     Ok(Json(updated))
 }
 
+/// `POST /api/v1/agents/{agent_id}/revoke` handler revoking an agent and emitting SSE.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the agent does not exist.
 pub async fn post_revoke_agent(
     State(state): State<AppState>,
     Path(agent_id): Path<String>,
@@ -83,6 +124,11 @@ pub async fn post_revoke_agent(
     Ok(Json(revoked))
 }
 
+/// `DELETE /api/v1/agents/{agent_id}` handler removing an agent record.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the agent does not exist.
 pub async fn remove_agent(
     State(state): State<AppState>,
     Path(agent_id): Path<String>,
@@ -91,11 +137,21 @@ pub async fn remove_agent(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `GET /api/v1/sinks` handler listing configured outbound sinks.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
 pub async fn get_sinks(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
     let sinks = list_sinks(&state.pool).await?;
     Ok(Json(sinks))
 }
 
+/// `POST /api/v1/sinks` handler creating a new outbound sink.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if validation or database insertion fails.
 pub async fn post_sink(
     State(state): State<AppState>,
     Json(req): Json<CreateSinkRequest>,
@@ -104,6 +160,11 @@ pub async fn post_sink(
     Ok((StatusCode::CREATED, Json(sink)))
 }
 
+/// `PUT /api/v1/sinks/{id}` handler updating an outbound sink.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the sink does not exist or validation fails.
 pub async fn put_sink(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -113,6 +174,11 @@ pub async fn put_sink(
     Ok(Json(sink))
 }
 
+/// `DELETE /api/v1/sinks/{id}` handler deleting an outbound sink.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the sink does not exist.
 pub async fn remove_sink(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -121,6 +187,11 @@ pub async fn remove_sink(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `POST /api/v1/sinks/{id}/test` handler sending a synthetic connectivity test event.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the sink does not exist.
 pub async fn test_sink(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

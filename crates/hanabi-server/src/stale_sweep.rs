@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::db::agents::list_agents;
 
+/// Spawns a periodic task that detects newly stale agents and broadcasts SSE status events.
 pub fn spawn_stale_sweep(
     pool: PgPool,
     sse_tx: broadcast::Sender<SseEvent>,

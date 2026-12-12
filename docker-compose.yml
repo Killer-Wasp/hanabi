@@ -18,7 +18,7 @@ services:
   hanabi-server:
     build:
       context: .
-      dockerfile: docker/Dockerfile.server
+      dockerfile: crates/hanabi-server/Dockerfile
     depends_on:
       postgres:
         condition: service_healthy
@@ -33,7 +33,7 @@ services:
   hanabi-agent:
     build:
       context: .
-      dockerfile: docker/Dockerfile.agent
+      dockerfile: crates/hanabi-agent/Dockerfile
     depends_on:
       - hanabi-server
     environment:

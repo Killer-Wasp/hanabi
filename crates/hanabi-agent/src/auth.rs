@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use hanabi_common::config::AgentConfig;
-use hanabi_common::crypto::{generate_nonce, verify_handshake};
+use hanabi_common::crypto::{HandshakeClaims, generate_nonce, verify_handshake};
 use hanabi_common::dto::{
     EnrollRequest, EnrollResponse, HandshakeRequest, HandshakeResponse, SourceType,
 };
@@ -15,27 +15,37 @@ use uuid::Uuid;
 
 use crate::cli::AgentCli;
 
+/// Persisted identity and secret credentials stored in the agent state file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentCredentials {
+    /// Unique identifier assigned to this agent.
     pub agent_id: String,
+    /// Bearer secret used for authenticated control-plane calls.
     pub agent_secret: String,
+    /// UUID of the server this agent is pinned to.
     pub server_id: Uuid,
+    /// Base64-encoded Ed25519 verifying key of the pinned server.
     pub server_pubkey: String,
 }
 
+/// Errors produced during agent enrollment or startup handshake bootstrap.
 #[derive(Debug, Error)]
 pub enum AuthBootstrapError {
+    /// Non-retryable failure such as invalid token, revocation, or Ed25519 mismatch.
     #[error("authentication fatal error: {0}")]
     Fatal(String),
+    /// Server remained unreachable or returned transient errors past `max_retry_secs`.
     #[error("transient error during auth bootstrap (timed out): {0}")]
     Timeout(String),
 }
 
+/// Loads saved [`AgentCredentials`] from `path`, returning `None` if missing or unreadable.
 pub fn load_credentials(path: &Path) -> Option<AgentCredentials> {
     let raw = fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
+/// Persists `creds` to `path` with `0600` permissions on Unix, logging warnings on I/O errors.
 pub fn save_credentials(path: &Path, creds: &AgentCredentials) {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -76,6 +86,13 @@ pub fn save_credentials(path: &Path, creds: &AgentCredentials) {
     }
 }
 
+/// Bootstraps agent authentication via saved-credential handshake or initial enrollment.
+///
+/// # Errors
+///
+/// Returns [`AuthBootstrapError::Fatal`] on rejected credentials, missing enrollment token, or
+/// server public-key/signature verification failures, and [`AuthBootstrapError::Timeout`] if
+/// transient failures persist beyond `max_retry_secs`.
 pub async fn bootstrap_auth(
     client: &reqwest::Client,
     cli: &AgentCli,
@@ -125,18 +142,14 @@ pub async fn bootstrap_auth(
         })?;
 
     let agent_id = cli.resolved_agent_id();
+    let enroll_ctx = EnrollContext {
+        agent_id: &agent_id,
+        source_type,
+        binary_version: &binary_version,
+        pinned_pubkey: cli.server_pubkey.as_deref(),
+    };
     loop {
-        match try_enroll(
-            client,
-            server_url,
-            enrollment_token,
-            &agent_id,
-            source_type,
-            &binary_version,
-            cli.server_pubkey.as_deref(),
-        )
-        .await
-        {
+        match try_enroll(client, server_url, enrollment_token, &enroll_ctx).await {
             Ok((creds, cfg_ver, cfg)) => {
                 save_credentials(&cli.state_file, &creds);
                 return Ok((creds, cfg_ver, cfg));
@@ -158,20 +171,24 @@ enum AttemptErr {
     Transient(String),
 }
 
+struct EnrollContext<'a> {
+    agent_id: &'a str,
+    source_type: SourceType,
+    binary_version: &'a str,
+    pinned_pubkey: Option<&'a str>,
+}
+
 async fn try_enroll(
     client: &reqwest::Client,
     server_url: &str,
     enrollment_token: &str,
-    agent_id: &str,
-    source_type: SourceType,
-    binary_version: &str,
-    pinned_pubkey: Option<&str>,
+    ctx: &EnrollContext<'_>,
 ) -> Result<(AgentCredentials, String, AgentConfig), AttemptErr> {
     let nonce = generate_nonce();
     let req = EnrollRequest {
-        agent_id: agent_id.to_string(),
-        source_type,
-        binary_version: binary_version.to_string(),
+        agent_id: ctx.agent_id.to_string(),
+        source_type: ctx.source_type,
+        binary_version: ctx.binary_version.to_string(),
         client_nonce: nonce.clone(),
     };
 
@@ -202,7 +219,7 @@ async fn try_enroll(
         .await
         .map_err(|e| AttemptErr::Fatal(format!("invalid enroll JSON: {e}")))?;
 
-    if let Some(pinned) = pinned_pubkey
+    if let Some(pinned) = ctx.pinned_pubkey
         && pinned.trim() != body.server_pubkey
     {
         return Err(AttemptErr::Fatal(
@@ -213,17 +230,19 @@ async fn try_enroll(
     verify_handshake(
         &body.server_pubkey,
         &body.server_signature,
-        body.server_id,
-        agent_id,
-        &nonce,
-        body.timestamp_unix_secs,
-        &body.config_version,
+        &HandshakeClaims {
+            server_id: body.server_id,
+            agent_id: ctx.agent_id,
+            client_nonce: &nonce,
+            timestamp_unix_secs: body.timestamp_unix_secs,
+            config_version: &body.config_version,
+        },
         Utc::now().timestamp(),
     )
     .map_err(|e| AttemptErr::Fatal(format!("server Ed25519 signature check failed: {e}")))?;
 
     let creds = AgentCredentials {
-        agent_id: agent_id.to_string(),
+        agent_id: ctx.agent_id.to_string(),
         agent_secret: body.agent_secret,
         server_id: body.server_id,
         server_pubkey: body.server_pubkey,
@@ -283,48 +302,16 @@ async fn try_handshake(
     verify_handshake(
         &creds.server_pubkey,
         &body.server_signature,
-        creds.server_id,
-        &creds.agent_id,
-        &nonce,
-        body.timestamp_unix_secs,
-        &body.config_version,
+        &HandshakeClaims {
+            server_id: creds.server_id,
+            agent_id: &creds.agent_id,
+            client_nonce: &nonce,
+            timestamp_unix_secs: body.timestamp_unix_secs,
+            config_version: &body.config_version,
+        },
         Utc::now().timestamp(),
     )
     .map_err(|e| AttemptErr::Fatal(format!("server Ed25519 signature check failed: {e}")))?;
 
     Ok((body.config_version, body.config))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-    use tempfile::TempDir;
-
-    #[test]
-    fn save_credentials_writes_0600_and_tolerates_unwritable_path() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("agent-creds.json");
-        let creds = AgentCredentials {
-            agent_id: "test-agent".into(),
-            agent_secret: "hanabi_agent_secret".into(),
-            server_id: Uuid::new_v4(),
-            server_pubkey: "pubkey".into(),
-        };
-
-        save_credentials(&path, &creds);
-        let loaded = load_credentials(&path).unwrap();
-        assert_eq!(loaded, creds);
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
-        }
-
-        // Unwritable path (e.g., regular file used as parent directory) must NOT panic.
-        let bad_path: PathBuf = path.join("nested").join("creds.json");
-        save_credentials(&bad_path, &creds);
-    }
 }

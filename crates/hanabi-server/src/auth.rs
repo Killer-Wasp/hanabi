@@ -10,6 +10,11 @@ use sqlx_postgres::Postgres;
 use crate::AppState;
 use crate::error::ApiError;
 
+/// Extracts the bearer secret from the HTTP `Authorization` header.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Unauthorized`] if the header is absent, non-UTF-8, or lacks a bearer token.
 pub fn extract_bearer_token(headers: &HeaderMap) -> Result<String, ApiError> {
     let raw = headers
         .get(AUTHORIZATION)
@@ -26,9 +31,12 @@ pub fn extract_bearer_token(headers: &HeaderMap) -> Result<String, ApiError> {
     Ok(token.to_string())
 }
 
+/// Axum request extractor authenticating a non-revoked enrolled agent via bearer secret.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedAgent {
+    /// Authenticated agent identifier.
     pub agent_id: String,
+    /// Configured source type stored for the agent.
     pub source_type: String,
 }
 

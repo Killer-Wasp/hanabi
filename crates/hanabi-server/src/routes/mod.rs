@@ -1,6 +1,10 @@
+/// Agent control-plane HTTP handlers.
 pub mod agent_cp;
+/// Alert cluster query, disposition, and SSE stream handlers.
 pub mod alerts;
+/// Server identity, enrollment token, fleet, settings, and sink handlers.
 pub mod management;
+/// Sigma rule CRUD, lint, dry-run test, and ATT&CK coverage handlers.
 pub mod rules;
 
 use std::path::PathBuf;
@@ -14,6 +18,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::AppState;
 
+/// Builds the Axum [`Router`] for all API endpoints and optional static SPA serving.
 pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
     let api = Router::new()
         .route("/healthz", get(|| async { StatusCode::OK }))
@@ -49,7 +54,10 @@ pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
             "/api/v1/agents/{agent_id}/revoke",
             post(management::post_revoke_agent),
         )
-        .route("/api/v1/agents/{agent_id}", delete(management::remove_agent))
+        .route(
+            "/api/v1/agents/{agent_id}",
+            delete(management::remove_agent),
+        )
         // Clusters & SSE
         .route("/api/v1/clusters", get(alerts::get_clusters))
         .route("/api/v1/clusters/{id}", get(alerts::get_cluster))

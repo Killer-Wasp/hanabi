@@ -13,10 +13,10 @@ use flate2::read::GzDecoder;
 use hanabi_common::dto::AlertEvent;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
-use tokio_util::sync::CancellationToken;
 
 use crate::engine::EngineHandle;
 use crate::metrics::AgentMetrics;
+use crate::sources::SourceRuntime;
 use crate::sources::envelope::unwrap_payload;
 use crate::sources::otlp::extract_otlp_json_logs;
 
@@ -27,19 +27,20 @@ struct HttpSourceState {
     alert_tx: mpsc::Sender<AlertEvent>,
 }
 
+/// Runs the HTTP and OTLP ingest source server until shutdown or revocation.
+///
+/// # Errors
+///
+/// Returns an error if binding `listen_addr` or serving HTTP requests fails.
 pub async fn run_http_source(
     listen_addr: &str,
-    engine: EngineHandle,
-    metrics: Arc<AgentMetrics>,
-    alert_tx: mpsc::Sender<AlertEvent>,
-    shutdown: CancellationToken,
-    revoked: CancellationToken,
+    runtime: SourceRuntime,
     ready_tx: Option<oneshot::Sender<SocketAddr>>,
 ) -> anyhow::Result<()> {
     let state = HttpSourceState {
-        engine,
-        metrics,
-        alert_tx,
+        engine: runtime.engine,
+        metrics: runtime.metrics,
+        alert_tx: runtime.alert_tx,
     };
 
     let app = Router::new()
@@ -57,8 +58,8 @@ pub async fn run_http_source(
 
     let graceful = async move {
         tokio::select! {
-            _ = shutdown.cancelled() => {},
-            _ = revoked.cancelled() => {},
+            _ = runtime.shutdown.cancelled() => {},
+            _ = runtime.revoked.cancelled() => {},
         }
     };
 

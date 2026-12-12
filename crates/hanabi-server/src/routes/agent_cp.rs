@@ -16,6 +16,11 @@ use crate::db::rules::list_enabled_rules_bundle;
 use crate::error::ApiError;
 use crate::sinks_worker::SinkDeliveryJob;
 
+/// `POST /api/v1/agents/enroll` handler authenticating with an enrollment token.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the bearer header is invalid or enrollment fails.
 pub async fn enroll(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -27,6 +32,11 @@ pub async fn enroll(
     Ok((StatusCode::OK, Json(resp)))
 }
 
+/// `POST /api/v1/agents/handshake` handler verifying agent credentials and signing server state.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the handshake fails validation or database update.
 pub async fn handshake(
     State(state): State<AppState>,
     agent: AuthenticatedAgent,
@@ -38,6 +48,11 @@ pub async fn handshake(
     Ok((StatusCode::OK, Json(resp)))
 }
 
+/// `GET /api/v1/agents/rules` handler returning enabled rules with `ETag` / `304 Not Modified`.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if loading enabled rules from PostgreSQL fails.
 pub async fn get_rules(
     State(state): State<AppState>,
     _agent: AuthenticatedAgent,
@@ -60,6 +75,11 @@ pub async fn get_rules(
     Ok(resp)
 }
 
+/// `POST /api/v1/agents/alerts` handler ingesting alert batches, clustering, and notifying sinks.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if database ingestion fails.
 pub async fn post_alerts(
     State(state): State<AppState>,
     agent: AuthenticatedAgent,
@@ -89,6 +109,11 @@ pub async fn post_alerts(
     ))
 }
 
+/// `POST /api/v1/agents/heartbeat` handler recording telemetry and returning config updates.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if recording the heartbeat fails.
 pub async fn heartbeat(
     State(state): State<AppState>,
     agent: AuthenticatedAgent,

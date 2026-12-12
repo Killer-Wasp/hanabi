@@ -18,16 +18,28 @@ use crate::db::alerts::{
 };
 use crate::error::ApiError;
 
+/// Query parameters accepted by `GET /api/v1/clusters`.
 #[derive(Debug, Default, Deserialize)]
 pub struct ClusterQueryParams {
+    /// Optional cluster status filter.
     pub status: Option<String>,
+    /// Optional severity filter.
     pub severity: Option<String>,
+    /// Optional rule UUID filter.
     pub rule_id: Option<Uuid>,
+    /// Optional case-insensitive search query.
     pub q: Option<String>,
+    /// Maximum items per page.
     pub limit: Option<i64>,
+    /// Pagination offset.
     pub offset: Option<i64>,
 }
 
+/// `GET /api/v1/clusters` handler returning filtered, paginated alert clusters.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
 pub async fn get_clusters(
     State(state): State<AppState>,
     Query(params): Query<ClusterQueryParams>,
@@ -44,6 +56,11 @@ pub async fn get_clusters(
     Ok(Json(page))
 }
 
+/// `GET /api/v1/clusters/{id}` handler returning a cluster and its recent alerts.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the cluster does not exist.
 pub async fn get_cluster(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -52,6 +69,11 @@ pub async fn get_cluster(
     Ok(Json(detail))
 }
 
+/// `PATCH /api/v1/clusters/{id}/disposition` handler updating cluster triage status.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the cluster does not exist.
 pub async fn patch_disposition(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -62,6 +84,7 @@ pub async fn patch_disposition(
     Ok(Json(updated))
 }
 
+/// `GET /api/v1/stream/events` handler streaming real-time SSE alert cluster and agent updates.
 pub async fn stream_events(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
