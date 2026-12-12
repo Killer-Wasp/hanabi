@@ -28,7 +28,7 @@ pub async fn enroll(
 ) -> Result<impl IntoResponse, ApiError> {
     let raw_token = extract_bearer_token(&headers)?;
     let (resp, summary) = enroll_agent(&state.pool, &raw_token, req, &state.identity).await?;
-    let _ = state.sse_tx.send(SseEvent::AgentStatus(summary));
+    let _ = state.sse_tx.send(SseEvent::AgentStatus(Box::new(summary)));
     Ok((StatusCode::OK, Json(resp)))
 }
 
@@ -44,7 +44,7 @@ pub async fn handshake(
 ) -> Result<impl IntoResponse, ApiError> {
     let (resp, summary) =
         handshake_agent(&state.pool, &agent.agent_id, req, &state.identity).await?;
-    let _ = state.sse_tx.send(SseEvent::AgentStatus(summary));
+    let _ = state.sse_tx.send(SseEvent::AgentStatus(Box::new(summary)));
     Ok((StatusCode::OK, Json(resp)))
 }
 
@@ -97,7 +97,7 @@ pub async fn post_alerts(
                 alert: alert_rec,
             });
         }
-        let _ = state.sse_tx.send(SseEvent::AlertCluster(cluster));
+        let _ = state.sse_tx.send(SseEvent::AlertCluster(Box::new(cluster)));
     }
 
     Ok((
@@ -117,12 +117,19 @@ pub async fn post_alerts(
 pub async fn heartbeat(
     State(state): State<AppState>,
     agent: AuthenticatedAgent,
-    Json(req): Json<HeartbeatRequest>,
+    Json(mut req): Json<HeartbeatRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let sample_taps = std::mem::take(&mut req.sample_taps);
+    if !sample_taps.is_empty()
+        && let Ok(mut store) = state.sample_store.write()
+    {
+        store.push_batch(&agent.agent_id, sample_taps);
+    }
+
     let is_offline = req.reported_status == ReportedStatus::Offline;
     let (resp, summary) = record_heartbeat(&state.pool, &agent.agent_id, req).await?;
     if is_offline {
-        let _ = state.sse_tx.send(SseEvent::AgentStatus(summary));
+        let _ = state.sse_tx.send(SseEvent::AgentStatus(Box::new(summary)));
     }
     Ok((StatusCode::OK, Json(resp)))
 }

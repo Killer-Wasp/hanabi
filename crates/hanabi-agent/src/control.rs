@@ -71,7 +71,12 @@ pub async fn sync_rules_once(ctx: &ControlContext, config_rx: &watch::Receiver<A
             let enable_correlation = config_rx.borrow().enable_correlation;
             let engine_clone = ctx.engine.clone();
             let compile_res = tokio::task::spawn_blocking(move || {
-                engine_clone.reload_bundle(bundle.etag, bundle.rules, enable_correlation)
+                engine_clone.reload_bundle_with_routing(
+                    bundle.etag,
+                    bundle.rules,
+                    enable_correlation,
+                    bundle.pipeline_routing,
+                )
             })
             .await;
 
@@ -134,6 +139,12 @@ pub async fn send_heartbeat_once(ctx: &ControlContext, hb: &HeartbeatState, forc
         .map(|g| g.clone())
         .unwrap_or_default();
 
+    let sample_taps = if force_offline {
+        Vec::new()
+    } else {
+        ctx.metrics.drain_sample_taps(20)
+    };
+
     let req = HeartbeatRequest {
         reported_status: snap.reported_status,
         uptime_secs: snap.uptime_secs,
@@ -148,6 +159,11 @@ pub async fn send_heartbeat_once(ctx: &ControlContext, hb: &HeartbeatState, forc
         parse_errors: snap.parse_errors,
         format_counts: snap.format_counts,
         schema_counts: snap.schema_counts,
+        schema_parse_errors: snap.schema_parse_errors,
+        schema_eps: snap.schema_eps,
+        schema_fields: snap.schema_fields,
+        discovered_sources: snap.discovered_sources,
+        sample_taps,
         last_error: snap.last_error,
     };
 
@@ -174,6 +190,10 @@ pub async fn send_heartbeat_once(ctx: &ControlContext, hb: &HeartbeatState, forc
             {
                 let old_corr = hb.config_tx.borrow().enable_correlation;
                 let new_corr = new_cfg.enable_correlation;
+                ctx.metrics.set_sample_tap(
+                    new_cfg.sample_tap_enabled,
+                    new_cfg.sample_tap_cap_per_schema,
+                );
                 let _ = hb.config_tx.send(new_cfg);
                 if let Ok(mut guard) = hb.active_config_version.write() {
                     *guard = hb_resp.config_version;

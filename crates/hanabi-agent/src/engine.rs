@@ -2,13 +2,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 use arc_swap::ArcSwap;
+use chrono::Utc;
 use hanabi_common::decode::{
-    build_hanabi_router, classify_schema, decode_log_line, extract_event_timestamp,
+    build_hanabi_router_with_pipelines, classify_schema, decode_log_line, extract_event_timestamp,
     field_matches_to_json,
 };
-use hanabi_common::dto::{AlertEvent, RuleBundleItem};
+use hanabi_common::dto::{AlertEvent, LiveSampleEvent, PipelineRoutingBundle, RuleBundleItem};
 use rsigma_eval::{EvaluationResult, SchemaClassifier, SchemaRouter};
 use rsigma_parser::{SigmaCollection, parse_sigma_yaml};
+use serde_json::json;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -46,8 +48,8 @@ impl CompiledEngine {
     /// Builds an empty [`CompiledEngine`] matching zero rules.
     pub fn empty(enable_correlation: bool) -> Self {
         let empty_coll = SigmaCollection::default();
-        let router =
-            build_hanabi_router(&empty_coll, enable_correlation).expect("empty router builds");
+        let router = build_hanabi_router_with_pipelines(&empty_coll, enable_correlation, None)
+            .expect("empty router builds");
         Self {
             mode: if enable_correlation {
                 EngineMode::Correlated(Mutex::new(router))
@@ -62,7 +64,7 @@ impl CompiledEngine {
         }
     }
 
-    /// Compiles `items` tagged with `etag` into a new [`CompiledEngine`].
+    /// Compiles `items` tagged with `etag` into a new [`CompiledEngine`] using default pipelines.
     ///
     /// # Errors
     ///
@@ -71,6 +73,20 @@ impl CompiledEngine {
         items: &[RuleBundleItem],
         etag: String,
         enable_correlation: bool,
+    ) -> Result<Self, EngineCompileError> {
+        Self::compile_with_routing(items, etag, enable_correlation, None)
+    }
+
+    /// Compiles `items` tagged with `etag` and optional `routing` into a new [`CompiledEngine`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineCompileError`] if any rule YAML fails parsing or router compilation fails.
+    pub fn compile_with_routing(
+        items: &[RuleBundleItem],
+        etag: String,
+        enable_correlation: bool,
+        routing: Option<&PipelineRoutingBundle>,
     ) -> Result<Self, EngineCompileError> {
         let mut combined = SigmaCollection::default();
         let mut sigma_id_to_rule_id = HashMap::with_capacity(items.len());
@@ -106,7 +122,7 @@ impl CompiledEngine {
             combined.filters.extend(coll.filters);
         }
 
-        let router = build_hanabi_router(&combined, enable_correlation)
+        let router = build_hanabi_router_with_pipelines(&combined, enable_correlation, routing)
             .map_err(|e| EngineCompileError::Eval(e.to_string()))?;
 
         Ok(Self {
@@ -129,10 +145,11 @@ impl CompiledEngine {
             return Vec::new();
         };
         let detected_schema = classify_schema(&self.classifier, &decoded);
-        metrics.record_event(
+        metrics.record_event_details(
             decoded.detected_format,
             &detected_schema,
             decoded.had_parse_error,
+            &decoded.raw_json,
         );
 
         let results: Vec<EvaluationResult> = match &self.mode {
@@ -147,12 +164,15 @@ impl CompiledEngine {
             },
         };
 
-        if results.is_empty() {
-            return Vec::new();
-        }
-
-        let event_ts = extract_event_timestamp(&decoded.raw_json);
+        let capture_tap = metrics.is_sample_tap_enabled();
+        let event_ts = if results.is_empty() {
+            Utc::now()
+        } else {
+            extract_event_timestamp(&decoded.raw_json)
+        };
         let mut alerts = Vec::with_capacity(results.len());
+        let mut tap_titles = Vec::new();
+        let mut tap_fields = serde_json::Map::new();
 
         for res in results {
             let Some(rule_id) = res
@@ -166,10 +186,27 @@ impl CompiledEngine {
                 continue;
             };
 
-            let matched_fields = match res.as_detection() {
-                Some(det) => field_matches_to_json(&det.matched_fields),
-                None => serde_json::json!({}),
+            let matched_fields = if let Some(det) = res.as_detection() {
+                field_matches_to_json(&det.matched_fields)
+            } else if let Some(corr) = res.as_correlation() {
+                json!({
+                    "correlation_type": format!("{:?}", corr.correlation_type),
+                    "group_key": corr.group_key,
+                    "aggregated_value": corr.aggregated_value,
+                    "timespan_secs": corr.timespan_secs,
+                })
+            } else {
+                json!({})
             };
+
+            if capture_tap {
+                tap_titles.push(res.header.rule_title.clone());
+                if let serde_json::Value::Object(ref obj) = matched_fields {
+                    for (k, v) in obj {
+                        tap_fields.insert(k.clone(), v.clone());
+                    }
+                }
+            }
 
             alerts.push(AlertEvent {
                 rule_id,
@@ -187,12 +224,36 @@ impl CompiledEngine {
             });
         }
 
+        if capture_tap {
+            let raw_line = truncate_utf8(line.trim(), 8192);
+            metrics.record_sample_tap(LiveSampleEvent {
+                schema: detected_schema,
+                format: decoded.detected_format.to_string(),
+                raw_line,
+                decoded_json: decoded.raw_json,
+                matched_rule_titles: tap_titles,
+                matched_fields: serde_json::Value::Object(tap_fields),
+                captured_at: Utc::now(),
+            });
+        }
+
         metrics.record_alerts(alerts.len() as u64);
         alerts
     }
 }
 
-type CachedBundle = (String, Vec<RuleBundleItem>);
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &s[..end])
+}
+
+type CachedBundle = (String, Vec<RuleBundleItem>, Option<PipelineRoutingBundle>);
 
 /// Thread-safe handle supporting lock-free reads and atomic rule-bundle hot-reloads.
 #[derive(Clone)]
@@ -228,7 +289,7 @@ impl EngineHandle {
         guard.evaluate_line(line, metrics)
     }
 
-    /// Compiles `items` and atomically swaps the active engine on success.
+    /// Compiles `items` with default pipelines and atomically swaps the active engine on success.
     ///
     /// # Errors
     ///
@@ -239,9 +300,29 @@ impl EngineHandle {
         items: Vec<RuleBundleItem>,
         enable_correlation: bool,
     ) -> Result<(), EngineCompileError> {
-        let compiled = CompiledEngine::compile(&items, etag.clone(), enable_correlation)?;
+        self.reload_bundle_with_routing(etag, items, enable_correlation, None)
+    }
+
+    /// Compiles `items` with optional `pipeline_routing` and atomically swaps the active engine.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineCompileError`] without replacing the active engine if compilation fails.
+    pub fn reload_bundle_with_routing(
+        &self,
+        etag: String,
+        items: Vec<RuleBundleItem>,
+        enable_correlation: bool,
+        pipeline_routing: Option<PipelineRoutingBundle>,
+    ) -> Result<(), EngineCompileError> {
+        let compiled = CompiledEngine::compile_with_routing(
+            &items,
+            etag.clone(),
+            enable_correlation,
+            pipeline_routing.as_ref(),
+        )?;
         if let Ok(mut guard) = self.last_bundle.write() {
-            *guard = Some((etag, items));
+            *guard = Some((etag, items, pipeline_routing));
         }
         self.active.store(Arc::new(compiled));
         Ok(())
@@ -258,8 +339,13 @@ impl EngineHandle {
     ) -> Result<(), EngineCompileError> {
         let cached = self.last_bundle.read().ok().and_then(|g| g.clone());
         match cached {
-            Some((etag, items)) => {
-                let compiled = CompiledEngine::compile(&items, etag, enable_correlation)?;
+            Some((etag, items, routing)) => {
+                let compiled = CompiledEngine::compile_with_routing(
+                    &items,
+                    etag,
+                    enable_correlation,
+                    routing.as_ref(),
+                )?;
                 self.active.store(Arc::new(compiled));
                 Ok(())
             }

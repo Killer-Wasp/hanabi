@@ -86,6 +86,10 @@ pub async fn run_agent_with_ready(
 
     let engine = EngineHandle::new(initial_cfg.enable_correlation);
     let metrics = Arc::new(AgentMetrics::new());
+    metrics.set_sample_tap(
+        initial_cfg.sample_tap_enabled,
+        initial_cfg.sample_tap_cap_per_schema,
+    );
     let (config_tx, config_rx) = watch::channel(initial_cfg);
     let active_config_version = Arc::new(RwLock::new(initial_cfg_ver));
     let revoked = CancellationToken::new();

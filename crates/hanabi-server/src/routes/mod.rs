@@ -2,9 +2,11 @@
 pub mod agent_cp;
 /// Alert cluster query, disposition, and SSE stream handlers.
 pub mod alerts;
-/// Server identity, enrollment token, fleet, settings, and sink handlers.
+/// Server identity, enrollment token, fleet, settings, sources, samples, and sink handlers.
 pub mod management;
-/// Sigma rule CRUD, lint, dry-run test, and ATT&CK coverage handlers.
+/// Custom `rsigma` processing pipeline and routing handlers.
+pub mod pipelines;
+/// Sigma rule, suppression policy, lint, dry-run test, and ATT&CK coverage handlers.
 pub mod rules;
 
 use std::path::PathBuf;
@@ -51,6 +53,10 @@ pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
             patch(management::patch_config),
         )
         .route(
+            "/api/v1/agents/{agent_id}/sample-tap",
+            post(management::post_agent_sample_tap),
+        )
+        .route(
             "/api/v1/agents/{agent_id}/revoke",
             post(management::post_revoke_agent),
         )
@@ -58,6 +64,9 @@ pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
             "/api/v1/agents/{agent_id}",
             delete(management::remove_agent),
         )
+        // Discovered Sources & Live Sample Tap
+        .route("/api/v1/sources", get(management::get_sources))
+        .route("/api/v1/samples", get(management::get_samples))
         // Clusters & SSE
         .route("/api/v1/clusters", get(alerts::get_clusters))
         .route("/api/v1/clusters/{id}", get(alerts::get_cluster))
@@ -65,8 +74,12 @@ pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
             "/api/v1/clusters/{id}/disposition",
             patch(alerts::patch_disposition),
         )
+        .route(
+            "/api/v1/clusters/{id}/suppression-draft",
+            post(alerts::post_suppression_draft),
+        )
         .route("/api/v1/stream/events", get(alerts::stream_events))
-        // Rules & ATT&CK Coverage
+        // Rules, Suppression Policies, Pipelines & ATT&CK Coverage
         .route(
             "/api/v1/rules",
             get(rules::get_rules).post(rules::post_rule),
@@ -77,7 +90,27 @@ pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
         )
         .route("/api/v1/rules/lint", post(rules::lint_rule))
         .route("/api/v1/rules/test", post(rules::test_rules))
+        .route(
+            "/api/v1/policies",
+            get(rules::get_policies).post(rules::post_policy),
+        )
         .route("/api/v1/coverage", get(rules::get_coverage))
+        .route(
+            "/api/v1/pipelines",
+            get(pipelines::get_pipelines).post(pipelines::post_pipeline),
+        )
+        .route(
+            "/api/v1/pipelines/validate",
+            post(pipelines::validate_pipeline),
+        )
+        .route(
+            "/api/v1/pipelines/routing",
+            put(pipelines::put_pipeline_routing),
+        )
+        .route(
+            "/api/v1/pipelines/{id}",
+            put(pipelines::put_pipeline).delete(pipelines::remove_pipeline),
+        )
         // Outbound Sinks
         .route(
             "/api/v1/sinks",

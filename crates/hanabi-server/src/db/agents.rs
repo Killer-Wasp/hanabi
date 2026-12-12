@@ -10,10 +10,10 @@ use hanabi_common::crypto::{
     sign_handshake,
 };
 use hanabi_common::dto::{
-    AgentSummary, CreateEnrollmentTokenRequest, CreateEnrollmentTokenResponse, DerivedAgentStatus,
-    EnrollRequest, EnrollResponse, EnrollmentTokenSummary, GlobalSettingsResponse,
-    HandshakeRequest, HandshakeResponse, HeartbeatRequest, HeartbeatResponse, ReportedStatus,
-    SourceType,
+    AgentDiscoveredSource, AgentSummary, CreateEnrollmentTokenRequest,
+    CreateEnrollmentTokenResponse, DerivedAgentStatus, EnrollRequest, EnrollResponse,
+    EnrollmentTokenSummary, GlobalSettingsResponse, HandshakeRequest, HandshakeResponse,
+    HeartbeatRequest, HeartbeatResponse, ReportedStatus, SourceType,
 };
 use sqlx_core::query::query;
 use sqlx_core::row::Row;
@@ -85,6 +85,18 @@ fn map_agent_row(
     let schema_val: serde_json::Value = row.try_get("schema_counts")?;
     let schema_counts: HashMap<String, u64> =
         serde_json::from_value(schema_val).unwrap_or_default();
+    let schema_err_val: serde_json::Value = row.try_get("schema_parse_errors")?;
+    let schema_parse_errors: HashMap<String, u64> =
+        serde_json::from_value(schema_err_val).unwrap_or_default();
+    let schema_eps_val: serde_json::Value = row.try_get("schema_eps")?;
+    let schema_eps: HashMap<String, f64> =
+        serde_json::from_value(schema_eps_val).unwrap_or_default();
+    let schema_fields_val: serde_json::Value = row.try_get("schema_fields")?;
+    let schema_fields: HashMap<String, Vec<String>> =
+        serde_json::from_value(schema_fields_val).unwrap_or_default();
+    let sources_val: serde_json::Value = row.try_get("discovered_sources")?;
+    let discovered_sources: Vec<AgentDiscoveredSource> =
+        serde_json::from_value(sources_val).unwrap_or_default();
 
     let has_overrides = config_overrides.has_any();
 
@@ -105,8 +117,13 @@ fn map_agent_row(
         events_total: row.try_get("events_total")?,
         alerts_total: row.try_get("alerts_total")?,
         dropped_alerts: row.try_get("dropped_alerts")?,
+        parse_errors: row.try_get("parse_errors")?,
         format_counts,
         schema_counts,
+        schema_parse_errors,
+        schema_eps,
+        schema_fields,
+        discovered_sources,
         rule_version: row.try_get("rule_version")?,
         last_error: row.try_get("last_error")?,
         enrolled_at: row.try_get("enrolled_at")?,
@@ -535,9 +552,14 @@ pub async fn record_heartbeat(
             events_total = $9,
             alerts_total = $10,
             dropped_alerts = $11,
-            format_counts = $12,
-            schema_counts = $13,
-            last_error = $14,
+            parse_errors = $12,
+            format_counts = $13,
+            schema_counts = $14,
+            schema_parse_errors = $15,
+            schema_eps = $16,
+            schema_fields = $17,
+            discovered_sources = $18,
+            last_error = $19,
             last_heartbeat_at = now()
         WHERE agent_id = $1 AND revoked_at IS NULL
         RETURNING *
@@ -554,8 +576,13 @@ pub async fn record_heartbeat(
     .bind(req.events_total as i64)
     .bind(req.alerts_total as i64)
     .bind(req.dropped_alerts as i64)
+    .bind(req.parse_errors as i64)
     .bind(Json(&req.format_counts))
     .bind(Json(&req.schema_counts))
+    .bind(Json(&req.schema_parse_errors))
+    .bind(Json(&req.schema_eps))
+    .bind(Json(&req.schema_fields))
+    .bind(Json(&req.discovered_sources))
     .bind(&req.last_error)
     .fetch_optional(pool)
     .await?

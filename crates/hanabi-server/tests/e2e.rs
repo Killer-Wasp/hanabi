@@ -102,7 +102,7 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
 
     // Clean state for deterministic test run.
     query::<Postgres>(
-        "TRUNCATE server_identity, enrollment_tokens, agent_settings_global, agents, rules, alert_clusters, alerts, sinks CASCADE",
+        "TRUNCATE server_identity, enrollment_tokens, agent_settings_global, agents, rules, alert_clusters, alerts, sinks, processing_pipelines, pipeline_routing_config CASCADE",
     )
     .execute(&pool)
     .await
@@ -257,6 +257,8 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
         flush_interval_ms: 200,
         buffer_cap: 10000,
         enable_correlation: false,
+        sample_tap_enabled: false,
+        sample_tap_cap_per_schema: 10,
     };
     let put_res = client
         .put(format!("{base_url}/api/v1/agents/settings"))
@@ -747,6 +749,9 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
                     .collect(),
             ),
             sample_logs: vec![first_beats_line],
+            enable_correlation: false,
+            include_active_filters: false,
+            use_configured_pipelines: true,
         })
         .send()
         .await

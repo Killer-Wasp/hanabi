@@ -1,9 +1,15 @@
+use std::collections::HashMap;
+
 use hanabi_common::decode::{
-    build_hanabi_router, classify_schema, decode_log_line, extract_entity_key,
+    build_hanabi_router, build_hanabi_router_with_pipelines, classify_schema, decode_log_line,
+    extract_entity_key, extract_observed_field_paths, extract_source_fingerprint,
+    list_builtin_pipelines, validate_pipeline_yaml,
 };
+use hanabi_common::dto::{PipelineBundleItem, PipelineRoutingBundle, SchemaPipelineBinding};
 use rsigma_eval::SchemaClassifier;
 use rsigma_parser::parse_sigma_yaml;
 use serde_json::json;
+use uuid::Uuid;
 
 #[test]
 fn decodes_ecs_json_cef_syslog_logfmt_and_plain() {
@@ -114,4 +120,84 @@ level: high
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].len(), 1);
     assert_eq!(results[0][0].header.rule_title, "Encoded PowerShell");
+}
+
+#[test]
+fn custom_pipeline_and_schema_alias_translate_fields() {
+    let builtins = list_builtin_pipelines();
+    assert!(builtins.iter().any(|b| b.name == "ecs_windows"));
+
+    let pipeline_yaml = r#"
+name: custom_vendor_map
+priority: 15
+transformations:
+  - id: map_cmd
+    type: field_name_mapping
+    mapping:
+      CommandLine: vendor.proc.cmdline
+"#;
+    let (pname, prio) = validate_pipeline_yaml(pipeline_yaml).unwrap();
+    assert_eq!(pname, "custom_vendor_map");
+    assert_eq!(prio, 15);
+    assert!(validate_pipeline_yaml("name: ''\ntransformations: []").is_err());
+
+    let rule_yaml = r#"
+title: Vendor Cmd Rule
+id: 33333333-3333-3333-3333-333333333333
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  sel:
+    CommandLine|contains: 'whoami'
+  condition: sel
+level: medium
+"#;
+    let collection = parse_sigma_yaml(rule_yaml).unwrap();
+    let routing = PipelineRoutingBundle {
+        pipelines: vec![PipelineBundleItem {
+            id: Uuid::new_v4(),
+            name: "custom_vendor_map".to_string(),
+            description: "Maps vendor cmdline".to_string(),
+            yaml_content: pipeline_yaml.to_string(),
+            priority: 15,
+            version: 1,
+        }],
+        bindings: vec![SchemaPipelineBinding {
+            schema: "vendor_alias".to_string(),
+            pipelines: vec!["custom_vendor_map".to_string()],
+            logsource_product: Some("windows".to_string()),
+            logsource_category: None,
+            logsource_service: None,
+        }],
+        default_pipelines: Vec::new(),
+        aliases: HashMap::from([("generic_json".to_string(), "vendor_alias".to_string())]),
+        version: 1,
+    };
+
+    let router = build_hanabi_router_with_pipelines(&collection, false, Some(&routing)).unwrap();
+    let line = r#"{"vendor":{"proc":{"cmdline":"whoami /priv"}},"host":{"name":"v-host"}}"#;
+    let decoded = decode_log_line(line).unwrap();
+    let results = router.detect_batch(&[&decoded.event]);
+    assert_eq!(results[0].len(), 1);
+    assert_eq!(results[0][0].header.rule_title, "Vendor Cmd Rule");
+}
+
+#[test]
+fn extracts_observed_fields_and_source_fingerprint() {
+    let payload = json!({
+        "host": {"name": "fw-01"},
+        "deviceVendor": "Palo Alto Networks",
+        "deviceProduct": "PAN-OS",
+        "src": "10.0.0.1"
+    });
+    let fields = extract_observed_field_paths(&payload, 10);
+    assert!(fields.contains(&"host.name".to_string()));
+    assert!(fields.contains(&"deviceVendor".to_string()));
+    assert!(fields.contains(&"src".to_string()));
+
+    let (host, vendor, product) = extract_source_fingerprint(&payload, "cef", "cef");
+    assert_eq!(host.as_deref(), Some("fw-01"));
+    assert_eq!(vendor.as_deref(), Some("Palo Alto Networks"));
+    assert_eq!(product.as_deref(), Some("PAN-OS"));
 }

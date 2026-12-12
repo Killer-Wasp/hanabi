@@ -34,7 +34,7 @@ pub fn spawn_stale_sweep(
                                 if prev.is_some_and(|p| p != agent.status)
                                     && agent.status == DerivedAgentStatus::Stale
                                 {
-                                    let _ = sse_tx.send(SseEvent::AgentStatus(agent));
+                                    let _ = sse_tx.send(SseEvent::AgentStatus(Box::new(agent)));
                                 }
                             }
                             last_seen_statuses = current_ids;

@@ -1,12 +1,13 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use hanabi_common::config::{AgentConfig, AgentConfigPatch};
 use hanabi_common::dto::{
-    CreateEnrollmentTokenRequest, CreateSinkRequest, ServerIdentityResponse, SseEvent,
-    UpdateSinkRequest,
+    CreateEnrollmentTokenRequest, CreateSinkRequest, DerivedAgentStatus, LiveSamplesResponse,
+    ServerIdentityResponse, SseEvent, ToggleSampleTapRequest, UpdateSinkRequest,
 };
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -15,8 +16,11 @@ use crate::db::agents::{
     list_enrollment_tokens, patch_agent_config, revoke_agent, revoke_enrollment_token,
     update_global_settings,
 };
+use crate::db::alerts::query_alert_volume_by_schema_24h;
+use crate::db::rules::list_rules;
 use crate::db::sinks::{create_sink, delete_sink, get_sink_record, list_sinks, update_sink};
 use crate::error::ApiError;
+use crate::sigma_service::compute_sources_inventory;
 use crate::sinks_worker::send_test_sink;
 
 /// `GET /api/v1/server/identity` handler returning the server's UUID and Ed25519 public key.
@@ -120,7 +124,9 @@ pub async fn post_revoke_agent(
     Path(agent_id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     let revoked = revoke_agent(&state.pool, &agent_id).await?;
-    let _ = state.sse_tx.send(SseEvent::AgentStatus(revoked.clone()));
+    let _ = state
+        .sse_tx
+        .send(SseEvent::AgentStatus(Box::new(revoked.clone())));
     Ok(Json(revoked))
 }
 
@@ -199,4 +205,91 @@ pub async fn test_sink(
     let sink = get_sink_record(&state.pool, id).await?;
     let res = send_test_sink(&state.http_client, &sink).await;
     Ok(Json(res))
+}
+
+/// `GET /api/v1/sources` handler aggregating discovered sources, parser health, active rules,
+/// and 24-hour alert volume across the fleet.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
+pub async fn get_sources(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
+    let agents = list_agents(&state.pool).await?;
+    let rules = list_rules(&state.pool).await?;
+    let alert_vol = query_alert_volume_by_schema_24h(&state.pool).await?;
+    let inventory =
+        tokio::task::spawn_blocking(move || compute_sources_inventory(&agents, &rules, &alert_vol))
+            .await
+            .map_err(|e| ApiError::Internal(format!("sources inventory task failed: {e}")))?;
+    Ok(Json(inventory))
+}
+
+/// Optional query parameters for `GET /api/v1/samples`.
+#[derive(Debug, Default, Deserialize)]
+pub struct SamplesQueryParams {
+    /// Optional classified schema filter.
+    pub schema: Option<String>,
+    /// Optional reporting agent identifier filter.
+    pub agent_id: Option<String>,
+    /// Maximum sample records to return (default 50, capped at 200).
+    pub limit: Option<usize>,
+}
+
+/// `GET /api/v1/samples` handler returning bounded live sample tap events collected from agents.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying active agents fails.
+pub async fn get_samples(
+    State(state): State<AppState>,
+    Query(params): Query<SamplesQueryParams>,
+) -> Result<impl IntoResponse, ApiError> {
+    let agents = list_agents(&state.pool).await?;
+    let tap_enabled_agents: Vec<String> = agents
+        .into_iter()
+        .filter(|a| {
+            matches!(
+                a.status,
+                DerivedAgentStatus::Online | DerivedAgentStatus::Degraded
+            ) && a.effective_config.sample_tap_enabled
+        })
+        .map(|a| a.agent_id)
+        .collect();
+
+    let samples = state
+        .sample_store
+        .read()
+        .map(|store| {
+            store.query(
+                params.schema.as_deref().filter(|s| !s.trim().is_empty()),
+                params.agent_id.as_deref().filter(|s| !s.trim().is_empty()),
+                params.limit.unwrap_or(50),
+            )
+        })
+        .unwrap_or_default();
+
+    Ok(Json(LiveSamplesResponse {
+        samples,
+        tap_enabled_agents,
+    }))
+}
+
+/// `POST /api/v1/agents/{agent_id}/sample-tap` handler toggling bounded live sample tapping via
+/// per-agent config overrides.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the agent is missing or `cap_per_schema` fails validation.
+pub async fn post_agent_sample_tap(
+    State(state): State<AppState>,
+    Path(agent_id): Path<String>,
+    Json(req): Json<ToggleSampleTapRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let patch = AgentConfigPatch {
+        sample_tap_enabled: Some(Some(req.enabled)),
+        sample_tap_cap_per_schema: req.cap_per_schema.map(Some),
+        ..Default::default()
+    };
+    let updated = patch_agent_config(&state.pool, &agent_id, patch).await?;
+    Ok(Json(updated))
 }

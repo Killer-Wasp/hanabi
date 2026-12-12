@@ -1,5 +1,5 @@
-use hanabi_common::dto::RuleBundleItem;
-use hanabi_server::db::rules::compute_rules_etag;
+use hanabi_common::dto::{PipelineBundleItem, PipelineRoutingBundle, RuleBundleItem};
+use hanabi_server::db::rules::{compute_bundle_etag, compute_rules_etag};
 use uuid::Uuid;
 
 #[test]
@@ -52,4 +52,25 @@ fn etag_is_deterministic_and_changes_on_version_bump() {
         },
     ];
     assert_ne!(compute_rules_etag(&a), compute_rules_etag(&c));
+
+    let routing1 = PipelineRoutingBundle {
+        pipelines: vec![PipelineBundleItem {
+            id: id1,
+            name: "p1".into(),
+            description: String::new(),
+            yaml_content: "".into(),
+            priority: 10,
+            version: 1,
+        }],
+        bindings: Vec::new(),
+        default_pipelines: Vec::new(),
+        aliases: Default::default(),
+        version: 1,
+    };
+    let mut routing2 = routing1.clone();
+    routing2.version = 2;
+    assert_ne!(
+        compute_bundle_etag(&a, Some(&routing1)),
+        compute_bundle_etag(&a, Some(&routing2))
+    );
 }

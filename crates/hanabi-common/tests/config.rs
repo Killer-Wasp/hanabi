@@ -11,6 +11,8 @@ fn default_config_is_valid() {
     assert_eq!(cfg.flush_interval_ms, 1000);
     assert_eq!(cfg.buffer_cap, 10000);
     assert!(!cfg.enable_correlation);
+    assert!(!cfg.sample_tap_enabled);
+    assert_eq!(cfg.sample_tap_cap_per_schema, 10);
     assert!(cfg.validate().is_ok());
 }
 
@@ -53,6 +55,13 @@ fn config_validation_rejects_out_of_range_values() {
     assert!(cfg.validate().is_err());
     cfg.buffer_cap = 500000;
     assert!(cfg.validate().is_ok());
+
+    cfg.sample_tap_cap_per_schema = 0;
+    assert!(cfg.validate().is_err());
+    cfg.sample_tap_cap_per_schema = 101;
+    assert!(cfg.validate().is_err());
+    cfg.sample_tap_cap_per_schema = 25;
+    assert!(cfg.validate().is_ok());
 }
 
 #[test]
@@ -60,12 +69,16 @@ fn overrides_merge_and_patch_clear_works() {
     let base = AgentConfig::default();
     let mut overrides = AgentConfigOverrides::default();
 
-    let patch_set: AgentConfigPatch =
-        serde_json::from_str(r#"{"batch_size": 250, "enable_correlation": true}"#).unwrap();
+    let patch_set: AgentConfigPatch = serde_json::from_str(
+        r#"{"batch_size": 250, "enable_correlation": true, "sample_tap_enabled": true, "sample_tap_cap_per_schema": 20}"#,
+    )
+    .unwrap();
     overrides.apply_patch(patch_set);
     let merged = base.apply_overrides(&overrides);
     assert_eq!(merged.batch_size, 250);
     assert!(merged.enable_correlation);
+    assert!(merged.sample_tap_enabled);
+    assert_eq!(merged.sample_tap_cap_per_schema, 20);
     assert_eq!(merged.sync_interval_secs, 15);
     assert!(overrides.has_any());
 
@@ -75,10 +88,13 @@ fn overrides_merge_and_patch_clear_works() {
     let merged2 = base.apply_overrides(&overrides);
     assert_eq!(merged2.batch_size, 100);
     assert!(merged2.enable_correlation);
+    assert!(merged2.sample_tap_enabled);
     assert!(overrides.has_any());
 
-    let patch_clear_all: AgentConfigPatch =
-        serde_json::from_str(r#"{"enable_correlation": null}"#).unwrap();
+    let patch_clear_all: AgentConfigPatch = serde_json::from_str(
+        r#"{"enable_correlation": null, "sample_tap_enabled": null, "sample_tap_cap_per_schema": null}"#,
+    )
+    .unwrap();
     overrides.apply_patch(patch_clear_all);
     assert!(!overrides.has_any());
 }

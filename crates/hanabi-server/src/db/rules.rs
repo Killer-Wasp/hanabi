@@ -1,28 +1,53 @@
+use std::str::FromStr;
+
 use hanabi_common::crypto::sha256_hex;
 use hanabi_common::dto::{
-    CreateRuleRequest, RuleBundleItem, RuleBundleResponse, RuleSummary, UpdateRuleRequest,
+    CreateRuleRequest, PipelineRoutingBundle, RuleBundleItem, RuleBundleResponse, RuleKind,
+    RuleSummary, UpdateRuleRequest,
 };
 use sqlx_core::query::query;
 use sqlx_core::row::Row;
 use sqlx_postgres::{PgPool, PgRow, Postgres};
 use uuid::Uuid;
 
+use crate::db::pipelines::get_pipeline_routing_bundle;
 use crate::error::ApiError;
 use crate::sigma_service::extract_rule_metadata;
 
 /// Computes the deterministic SHA-256 ETag for a rule bundle independent of input slice order.
 pub fn compute_rules_etag(items: &[RuleBundleItem]) -> String {
+    compute_bundle_etag(items, None)
+}
+
+/// Computes the deterministic SHA-256 ETag for a rule bundle and optional pipeline routing config.
+pub fn compute_bundle_etag(
+    items: &[RuleBundleItem],
+    routing: Option<&PipelineRoutingBundle>,
+) -> String {
     let mut pairs: Vec<(Uuid, i64)> = items.iter().map(|r| (r.id, r.version)).collect();
     pairs.sort_by_key(|(id, _)| *id);
-    let canonical = pairs
+    let mut canonical = pairs
         .iter()
         .map(|(id, v)| format!("{id}:{v}"))
         .collect::<Vec<_>>()
         .join("\n");
+    if let Some(r) = routing {
+        canonical.push_str(&format!("\nrouting:v{}", r.version));
+        let mut pipe_pairs: Vec<(Uuid, i64)> =
+            r.pipelines.iter().map(|p| (p.id, p.version)).collect();
+        pipe_pairs.sort_by_key(|(id, _)| *id);
+        for (pid, pver) in pipe_pairs {
+            canonical.push_str(&format!("\npipeline:{pid}:{pver}"));
+        }
+    }
     sha256_hex(&canonical)
 }
 
 fn map_rule_row(row: &PgRow) -> Result<RuleSummary, ApiError> {
+    let kind_str: String = row.try_get("rule_kind")?;
+    let rule_kind = RuleKind::from_str(&kind_str).unwrap_or_default();
+    let filter_target_rules: Vec<String> = row.try_get("filter_target_rules")?;
+
     Ok(RuleSummary {
         id: row.try_get("id")?,
         sigma_id: row.try_get("sigma_id")?,
@@ -33,6 +58,8 @@ fn map_rule_row(row: &PgRow) -> Result<RuleSummary, ApiError> {
         logsource_category: row.try_get("logsource_category")?,
         logsource_service: row.try_get("logsource_service")?,
         mitre_tags: row.try_get("mitre_tags")?,
+        rule_kind,
+        filter_target_rules,
         yaml_content: row.try_get("yaml_content")?,
         enabled: row.try_get("enabled")?,
         pack_name: row.try_get("pack_name")?,
@@ -48,9 +75,48 @@ fn map_rule_row(row: &PgRow) -> Result<RuleSummary, ApiError> {
 ///
 /// Returns [`ApiError`] if the database query or row mapping fails.
 pub async fn list_rules(pool: &PgPool) -> Result<Vec<RuleSummary>, ApiError> {
-    let rows = query::<Postgres>("SELECT * FROM rules ORDER BY pack_name ASC, title ASC")
+    list_rules_by_kind(pool, None).await
+}
+
+/// Lists stored Sigma rules optionally filtered by [`RuleKind`].
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if the database query or row mapping fails.
+pub async fn list_rules_by_kind(
+    pool: &PgPool,
+    kind: Option<RuleKind>,
+) -> Result<Vec<RuleSummary>, ApiError> {
+    let rows = if let Some(k) = kind {
+        query::<Postgres>(
+            "SELECT * FROM rules WHERE rule_kind = $1 ORDER BY pack_name ASC, title ASC",
+        )
+        .bind(k.as_str())
         .fetch_all(pool)
-        .await?;
+        .await?
+    } else {
+        query::<Postgres>("SELECT * FROM rules ORDER BY pack_name ASC, title ASC")
+            .fetch_all(pool)
+            .await?
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push(map_rule_row(&r)?);
+    }
+    Ok(out)
+}
+
+/// Lists all enabled Sigma filter / suppression policy rules.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
+pub async fn list_enabled_filter_rules(pool: &PgPool) -> Result<Vec<RuleSummary>, ApiError> {
+    let rows = query::<Postgres>(
+        "SELECT * FROM rules WHERE rule_kind = 'filter' AND enabled = TRUE ORDER BY title ASC",
+    )
+    .fetch_all(pool)
+    .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         out.push(map_rule_row(&r)?);
@@ -113,8 +179,13 @@ pub async fn list_enabled_rules_bundle(pool: &PgPool) -> Result<RuleBundleRespon
             version: row.try_get("version")?,
         });
     }
-    let etag = compute_rules_etag(&rules);
-    Ok(RuleBundleResponse { etag, rules })
+    let routing = get_pipeline_routing_bundle(pool).await?;
+    let etag = compute_bundle_etag(&rules, Some(&routing));
+    Ok(RuleBundleResponse {
+        etag,
+        rules,
+        pipeline_routing: Some(routing),
+    })
 }
 
 /// Validates and inserts a new Sigma rule into the database.
@@ -136,9 +207,9 @@ pub async fn create_rule(pool: &PgPool, req: CreateRuleRequest) -> Result<RuleSu
         INSERT INTO rules (
             sigma_id, title, description, level,
             logsource_product, logsource_category, logsource_service,
-            mitre_tags, yaml_content, enabled, pack_name
+            mitre_tags, rule_kind, filter_target_rules, yaml_content, enabled, pack_name
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         RETURNING *
         "#,
     )
@@ -150,6 +221,8 @@ pub async fn create_rule(pool: &PgPool, req: CreateRuleRequest) -> Result<RuleSu
     .bind(&meta.logsource_category)
     .bind(&meta.logsource_service)
     .bind(&meta.mitre_tags)
+    .bind(meta.rule_kind.as_str())
+    .bind(&meta.filter_target_rules)
     .bind(&req.yaml_content)
     .bind(enabled)
     .bind(&pack_name)
@@ -191,9 +264,11 @@ pub async fn update_rule(
             logsource_category = $7,
             logsource_service = $8,
             mitre_tags = $9,
-            yaml_content = $10,
-            enabled = $11,
-            pack_name = $12,
+            rule_kind = $10,
+            filter_target_rules = $11,
+            yaml_content = $12,
+            enabled = $13,
+            pack_name = $14,
             version = version + 1,
             updated_at = now()
         WHERE id = $1
@@ -209,6 +284,8 @@ pub async fn update_rule(
     .bind(&meta.logsource_category)
     .bind(&meta.logsource_service)
     .bind(&meta.mitre_tags)
+    .bind(meta.rule_kind.as_str())
+    .bind(&meta.filter_target_rules)
     .bind(&new_yaml)
     .bind(enabled)
     .bind(&pack_name)

@@ -31,6 +31,8 @@ crates/hanabi-common/
   - `flush_interval_ms`: `100..=60000` (default `1000`)
   - `buffer_cap`: `100..=500000` (default `10000`)
   - `enable_correlation`: `bool` (default `false`)
+  - `sample_tap_enabled`: `bool` (default `false`)
+  - `sample_tap_cap_per_schema`: `1..=100` (default `10`)
 - `AgentConfigOverrides` / `AgentConfigPatch`: Per-agent config overrides and partial JSON merge-patch semantics (omitted fields keep current overrides; explicit `null` clears an override).
 - `ConfigValidationError`: Structured validation error.
 - `format_config_version(global_version, override_version)`: Formats config versions as `g<global>-o<override>`.
@@ -43,11 +45,12 @@ crates/hanabi-common/
 ### `decode`
 - `decode_log_line`: Auto-detects JSON/ECS, CEF, Syslog, logfmt, and plain text fallback (marking malformed JSON with `had_parse_error` while wrapping it as `{"raw": ...}`).
 - `classify_schema`: Classifies decoded logs with `rsigma_eval::SchemaClassifier` (e.g., `ecs_windows`, `aws_cloudtrail`, `cef`, `syslog`).
-- `build_hanabi_router`: Compiles a `SigmaCollection` with built-in pipelines into an `rsigma_runtime::Router`.
-- `extract_entity_key`, `extract_event_timestamp`, `field_matches_to_json`: Extracts clustering entity keys, event timestamps, and matched fields.
+- `build_hanabi_router` / `build_hanabi_router_with_pipelines`: Compiles a `SigmaCollection` with built-in or server-managed custom YAML pipelines and schema aliases into an `rsigma_eval::SchemaRouter`.
+- `validate_pipeline_yaml`, `list_builtin_pipelines`, `default_hanabi_routing_bundle`: Validates custom `rsigma` processing pipeline YAML and lists built-in pipelines.
+- `extract_entity_key`, `extract_event_timestamp`, `extract_observed_field_paths`, `extract_source_fingerprint`, `field_matches_to_json`: Extracts clustering entity keys, event timestamps, sampled field paths, source vendor/product/host metadata, and matched fields.
 
 ### `dto`
-- Shared enums and payloads: `SourceType`, `ReportedStatus`, `DerivedAgentStatus`, `ClusterStatus`, enrollment/handshake/heartbeat/rule-bundle/alert/coverage/sink DTOs, and `SseEvent`.
+- Shared enums and payloads: `SourceType`, `ReportedStatus`, `DerivedAgentStatus`, `ClusterStatus`, `RuleKind`, expanded `CoverageStatus` (`active_healthy`, `partial`, `enabled_no_telemetry`, `data_ready_no_rule`, `disabled_only`), `CoverageWeightPreset`, `SchemaDriftKind`, `SchemaDriftWarning`, `SchemaHealthSummary`, `SourceHealthStatus`, `DiscoveredSourceSummary`, `SourcesInventoryResponse`, `LiveSampleEvent`, `LiveSamplesResponse`, `SuppressionDraftResponse`, `PipelineSummary`, `PipelineRoutingBundle`, enrollment/handshake/heartbeat/rule-bundle/alert/coverage/sink DTOs, and `SseEvent`.
 
 ## Testing
 

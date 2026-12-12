@@ -16,8 +16,8 @@ crates/hanabi-agent/
 │   ├── cli.rs             # AgentCli and SourceArg / IteratorTypeArg (clap + env vars)
 │   ├── control.rs         # Rule sync loop (ETag) and periodic/final heartbeat loop
 │   ├── dispatch.rs        # AlertBuffer and batched alert dispatcher
-│   ├── engine.rs          # CompiledEngine and atomic EngineHandle (ArcSwap)
-│   ├── metrics.rs         # Atomic counters and format/schema telemetry
+│   ├── engine.rs          # CompiledEngine and atomic EngineHandle (ArcSwap + dynamic pipelines + filters)
+│   ├── metrics.rs         # Atomic counters, per-schema EPS/parse errors/fields, source discovery, and sample tap
 │   └── sources/
 │       ├── mod.rs
 │       ├── envelope.rs    # NDJSON / JSON array / gzip payload unwrapping
@@ -29,6 +29,7 @@ crates/hanabi-agent/
     ├── auth.rs
     ├── dispatch.rs
     ├── engine.rs
+    ├── metrics.rs
     ├── sources_envelope.rs
     ├── sources_kinesis.rs
     └── sources_otlp.rs
@@ -86,7 +87,8 @@ The container runs as the non-root `hanabi` user with `/var/lib/hanabi` as its w
 All tests live under `crates/hanabi-agent/tests/`:
 - `auth.rs`: Credential persistence (`0600` permissions) and tolerance of unwritable paths
 - `dispatch.rs`: `AlertBuffer` capacity eviction and batch popping
-- `engine.rs`: Atomic rule bundle hot-reload, invalid bundle rollback, and correlation toggling
+- `engine.rs`: Atomic rule bundle hot-reload, invalid bundle rollback, correlation toggling, Sigma filter suppression, and custom pipeline routing
+- `metrics.rs`: Per-schema parse error / field / source discovery tracking and bounded live sample tap buffer
 - `sources_envelope.rs`: NDJSON, JSON array, and gzip payload unwrapping
 - `sources_kinesis.rs`: Shard checkpoint load/save round-trip
 - `sources_otlp.rs`: OTLP JSON log extraction and bundled Sigma rule matching

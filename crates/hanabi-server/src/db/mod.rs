@@ -2,6 +2,8 @@
 pub mod agents;
 /// Alert ingestion, 15-minute clustering, and disposition queries.
 pub mod alerts;
+/// Custom `rsigma` processing pipelines and schema routing queries.
+pub mod pipelines;
 /// Sigma rule CRUD and active bundle queries.
 pub mod rules;
 /// Outbound alert sink persistence queries.
@@ -41,13 +43,22 @@ pub struct ServerIdentity {
 /// Returns the embedded SQLx migrator containing the server schema migrations.
 pub fn embedded_migrator() -> Migrator {
     Migrator {
-        migrations: Cow::Owned(vec![Migration::new(
-            1,
-            Cow::Borrowed("initial_schema"),
-            MigrationType::Simple,
-            Cow::Borrowed(include_str!("../../migrations/0001_initial_schema.sql")),
-            false,
-        )]),
+        migrations: Cow::Owned(vec![
+            Migration::new(
+                1,
+                Cow::Borrowed("initial_schema"),
+                MigrationType::Simple,
+                Cow::Borrowed(include_str!("../../migrations/0001_initial_schema.sql")),
+                false,
+            ),
+            Migration::new(
+                2,
+                Cow::Borrowed("p0_features"),
+                MigrationType::Simple,
+                Cow::Borrowed(include_str!("../../migrations/0002_p0_features.sql")),
+                false,
+            ),
+        ]),
         ..Migrator::DEFAULT
     }
 }
@@ -77,6 +88,7 @@ pub async fn bootstrap_server_state(
 ) -> anyhow::Result<ServerIdentity> {
     let identity = ensure_server_identity(pool, cfg.server_signing_key.as_deref()).await?;
     ensure_global_settings(pool).await?;
+    pipelines::ensure_default_pipeline_routing(pool).await?;
 
     if let Some(ref raw_token) = cfg.bootstrap_enrollment_token {
         let trimmed = raw_token.trim();
@@ -251,9 +263,9 @@ async fn seed_rules_if_empty(pool: &PgPool, rules_dir: &Path) -> anyhow::Result<
             INSERT INTO rules (
                 sigma_id, title, description, level,
                 logsource_product, logsource_category, logsource_service,
-                mitre_tags, yaml_content, enabled, pack_name
+                mitre_tags, rule_kind, filter_target_rules, yaml_content, enabled, pack_name
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE, $12)
             ON CONFLICT (sigma_id) DO NOTHING
             "#,
         )
@@ -265,6 +277,8 @@ async fn seed_rules_if_empty(pool: &PgPool, rules_dir: &Path) -> anyhow::Result<
         .bind(&meta.logsource_category)
         .bind(&meta.logsource_service)
         .bind(&meta.mitre_tags)
+        .bind(meta.rule_kind.as_str())
+        .bind(&meta.filter_target_rules)
         .bind(&yaml)
         .bind(&pack_name)
         .execute(pool)

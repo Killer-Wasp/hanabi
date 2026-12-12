@@ -1,9 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use hanabi_common::dto::ReportedStatus;
+use hanabi_common::decode::{extract_observed_field_paths, extract_source_fingerprint};
+use hanabi_common::dto::{AgentDiscoveredSource, LiveSampleEvent, ReportedStatus};
+use serde_json::Value;
+
+const MAX_SCHEMA_FIELDS: usize = 64;
+const MAX_DISCOVERED_SOURCES: usize = 64;
+const MAX_HOSTS_PER_SOURCE: usize = 10;
 
 /// Point-in-time metrics snapshot emitted in agent heartbeats.
 pub struct MetricsSnapshot {
@@ -27,6 +33,14 @@ pub struct MetricsSnapshot {
     pub format_counts: HashMap<String, u64>,
     /// Cumulative event counts keyed by classified schema.
     pub schema_counts: HashMap<String, u64>,
+    /// Cumulative parse error counts keyed by classified schema.
+    pub schema_parse_errors: HashMap<String, u64>,
+    /// Observed events per second keyed by classified schema.
+    pub schema_eps: HashMap<String, f64>,
+    /// Sampled observed leaf field names keyed by classified schema.
+    pub schema_fields: HashMap<String, Vec<String>>,
+    /// Discovered telemetry sources observed by this agent.
+    pub discovered_sources: Vec<AgentDiscoveredSource>,
     /// Most recent degraded error message, if any.
     pub last_error: Option<String>,
 }
@@ -35,6 +49,17 @@ struct RateBaseline {
     at: Instant,
     events: u64,
     alerts: u64,
+    schema_events: HashMap<String, u64>,
+    source_events: HashMap<(String, String), u64>,
+}
+
+#[derive(Default)]
+struct SourceAccum {
+    hosts: BTreeSet<String>,
+    vendor: Option<String>,
+    product: Option<String>,
+    events_total: u64,
+    parse_errors: u64,
 }
 
 /// Thread-safe operational metrics and degraded-state tracker for an agent instance.
@@ -48,7 +73,13 @@ pub struct AgentMetrics {
     last_error: RwLock<Option<String>>,
     format_counts: RwLock<HashMap<String, u64>>,
     schema_counts: RwLock<HashMap<String, u64>>,
+    schema_parse_errors: RwLock<HashMap<String, u64>>,
+    schema_fields: RwLock<HashMap<String, BTreeSet<String>>>,
+    discovered_sources: RwLock<HashMap<(String, String), SourceAccum>>,
     rate_baseline: RwLock<RateBaseline>,
+    sample_tap_enabled: AtomicBool,
+    sample_tap_cap_per_schema: AtomicUsize,
+    sample_taps: RwLock<HashMap<String, VecDeque<LiveSampleEvent>>>,
 }
 
 impl Default for AgentMetrics {
@@ -71,11 +102,19 @@ impl AgentMetrics {
             last_error: RwLock::new(None),
             format_counts: RwLock::new(HashMap::new()),
             schema_counts: RwLock::new(HashMap::new()),
+            schema_parse_errors: RwLock::new(HashMap::new()),
+            schema_fields: RwLock::new(HashMap::new()),
+            discovered_sources: RwLock::new(HashMap::new()),
             rate_baseline: RwLock::new(RateBaseline {
                 at: now,
                 events: 0,
                 alerts: 0,
+                schema_events: HashMap::new(),
+                source_events: HashMap::new(),
             }),
+            sample_tap_enabled: AtomicBool::new(false),
+            sample_tap_cap_per_schema: AtomicUsize::new(10),
+            sample_taps: RwLock::new(HashMap::new()),
         }
     }
 
@@ -84,6 +123,9 @@ impl AgentMetrics {
         self.events_total.fetch_add(1, Ordering::Relaxed);
         if had_parse_error {
             self.parse_errors.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut map) = self.schema_parse_errors.write() {
+                *map.entry(schema.to_string()).or_insert(0) += 1;
+            }
         }
         if let Ok(mut map) = self.format_counts.write() {
             *map.entry(format.to_string()).or_insert(0) += 1;
@@ -91,6 +133,120 @@ impl AgentMetrics {
         if let Ok(mut map) = self.schema_counts.write() {
             *map.entry(schema.to_string()).or_insert(0) += 1;
         }
+    }
+
+    /// Records an evaluated event along with sampled leaf fields and discovered source metadata.
+    pub fn record_event_details(
+        &self,
+        format: &str,
+        schema: &str,
+        had_parse_error: bool,
+        raw_json: &Value,
+    ) {
+        self.record_event(format, schema, had_parse_error);
+
+        // Fast-path check: only extract leaf fields when the schema has room under MAX_SCHEMA_FIELDS.
+        let needs_fields = self
+            .schema_fields
+            .read()
+            .map(|m| {
+                m.get(schema)
+                    .map(|set| set.len() < MAX_SCHEMA_FIELDS)
+                    .unwrap_or(true)
+            })
+            .unwrap_or(false);
+
+        if needs_fields {
+            let paths = extract_observed_field_paths(raw_json, MAX_SCHEMA_FIELDS);
+            if !paths.is_empty()
+                && let Ok(mut map) = self.schema_fields.write()
+            {
+                let set = map.entry(schema.to_string()).or_default();
+                for p in paths {
+                    if set.len() >= MAX_SCHEMA_FIELDS {
+                        break;
+                    }
+                    set.insert(p);
+                }
+            }
+        }
+
+        let (host, vendor, product) = extract_source_fingerprint(raw_json, format, schema);
+        if let Ok(mut sources) = self.discovered_sources.write() {
+            let key = (schema.to_string(), format.to_string());
+            if sources.contains_key(&key) || sources.len() < MAX_DISCOVERED_SOURCES {
+                let entry = sources.entry(key).or_default();
+                entry.events_total += 1;
+                if had_parse_error {
+                    entry.parse_errors += 1;
+                }
+                if entry.vendor.is_none() {
+                    entry.vendor = vendor;
+                }
+                if entry.product.is_none() {
+                    entry.product = product;
+                }
+                if let Some(h) = host
+                    && entry.hosts.len() < MAX_HOSTS_PER_SOURCE
+                {
+                    entry.hosts.insert(h);
+                }
+            }
+        }
+    }
+
+    /// Updates live sample tap enablement and per-schema ring buffer capacity.
+    pub fn set_sample_tap(&self, enabled: bool, cap_per_schema: usize) {
+        let clamped_cap = cap_per_schema.clamp(1, 100);
+        self.sample_tap_cap_per_schema
+            .store(clamped_cap, Ordering::Relaxed);
+        self.sample_tap_enabled.store(enabled, Ordering::Relaxed);
+        if !enabled && let Ok(mut taps) = self.sample_taps.write() {
+            taps.clear();
+        }
+    }
+
+    /// Returns `true` when bounded on-demand live sample tapping is currently enabled.
+    pub fn is_sample_tap_enabled(&self) -> bool {
+        self.sample_tap_enabled.load(Ordering::Relaxed)
+    }
+
+    /// Stores a captured live sample event inside the bounded per-schema ring buffer.
+    pub fn record_sample_tap(&self, sample: LiveSampleEvent) {
+        if !self.is_sample_tap_enabled() {
+            return;
+        }
+        let cap = self
+            .sample_tap_cap_per_schema
+            .load(Ordering::Relaxed)
+            .clamp(1, 100);
+        if let Ok(mut taps) = self.sample_taps.write() {
+            let queue = taps.entry(sample.schema.clone()).or_default();
+            while queue.len() >= cap {
+                queue.pop_front();
+            }
+            queue.push_back(sample);
+        }
+    }
+
+    /// Drains up to `max_total` captured live sample events across schemas (newest first per schema).
+    pub fn drain_sample_taps(&self, max_total: usize) -> Vec<LiveSampleEvent> {
+        if max_total == 0 {
+            return Vec::new();
+        }
+        let Ok(mut taps) = self.sample_taps.write() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for queue in taps.values_mut() {
+            while let Some(item) = queue.pop_back() {
+                out.push(item);
+                if out.len() >= max_total {
+                    return out;
+                }
+            }
+        }
+        out
     }
 
     /// Increments the total generated alerts counter by `count`.
@@ -135,21 +291,84 @@ impl AgentMetrics {
         let dropped = self.dropped_alerts.load(Ordering::Relaxed);
         let parse_errors = self.parse_errors.load(Ordering::Relaxed);
 
-        let (eps, alerts_per_min) = if let Ok(mut base) = self.rate_baseline.write() {
-            let elapsed = now.duration_since(base.at).as_secs_f64();
-            if elapsed >= 0.1 {
-                let d_events = events.saturating_sub(base.events) as f64;
-                let d_alerts = alerts.saturating_sub(base.alerts) as f64;
-                base.at = now;
-                base.events = events;
-                base.alerts = alerts;
-                (d_events / elapsed, (d_alerts / elapsed) * 60.0)
+        let schema_counts = self
+            .schema_counts
+            .read()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+
+        let (eps, alerts_per_min, schema_eps, source_eps) =
+            if let Ok(mut base) = self.rate_baseline.write() {
+                let elapsed = now.duration_since(base.at).as_secs_f64();
+                if elapsed >= 0.1 {
+                    let d_events = events.saturating_sub(base.events) as f64;
+                    let d_alerts = alerts.saturating_sub(base.alerts) as f64;
+                    let mut s_eps = HashMap::with_capacity(schema_counts.len());
+                    for (schema, &count) in &schema_counts {
+                        let prev = base.schema_events.get(schema).copied().unwrap_or(0);
+                        let delta = count.saturating_sub(prev) as f64;
+                        s_eps.insert(schema.clone(), delta / elapsed);
+                    }
+                    let mut src_eps = HashMap::new();
+                    if let Ok(sources) = self.discovered_sources.read() {
+                        for (k, accum) in sources.iter() {
+                            let prev = base.source_events.get(k).copied().unwrap_or(0);
+                            let delta = accum.events_total.saturating_sub(prev) as f64;
+                            src_eps.insert(k.clone(), delta / elapsed);
+                            base.source_events.insert(k.clone(), accum.events_total);
+                        }
+                    }
+                    base.at = now;
+                    base.events = events;
+                    base.alerts = alerts;
+                    base.schema_events = schema_counts.clone();
+                    (
+                        d_events / elapsed,
+                        (d_alerts / elapsed) * 60.0,
+                        s_eps,
+                        src_eps,
+                    )
+                } else {
+                    (0.0, 0.0, HashMap::new(), HashMap::new())
+                }
             } else {
-                (0.0, 0.0)
-            }
-        } else {
-            (0.0, 0.0)
-        };
+                (0.0, 0.0, HashMap::new(), HashMap::new())
+            };
+
+        let discovered_sources = self
+            .discovered_sources
+            .read()
+            .map(|sources| {
+                let mut list: Vec<AgentDiscoveredSource> = sources
+                    .iter()
+                    .map(|((schema, format), accum)| AgentDiscoveredSource {
+                        schema: schema.clone(),
+                        format: format.clone(),
+                        hosts: accum.hosts.iter().cloned().collect(),
+                        vendor: accum.vendor.clone(),
+                        product: accum.product.clone(),
+                        events_total: accum.events_total,
+                        parse_errors: accum.parse_errors,
+                        live_eps: source_eps
+                            .get(&(schema.clone(), format.clone()))
+                            .copied()
+                            .unwrap_or(0.0),
+                    })
+                    .collect();
+                list.sort_by_key(|a| std::cmp::Reverse(a.events_total));
+                list
+            })
+            .unwrap_or_default();
+
+        let schema_fields = self
+            .schema_fields
+            .read()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let reported_status = if force_offline {
             ReportedStatus::Offline
@@ -173,11 +392,15 @@ impl AgentMetrics {
                 .read()
                 .map(|m| m.clone())
                 .unwrap_or_default(),
-            schema_counts: self
-                .schema_counts
+            schema_counts,
+            schema_parse_errors: self
+                .schema_parse_errors
                 .read()
                 .map(|m| m.clone())
                 .unwrap_or_default(),
+            schema_eps,
+            schema_fields,
+            discovered_sources,
             last_error: self.last_error.read().ok().and_then(|g| g.clone()),
         }
     }

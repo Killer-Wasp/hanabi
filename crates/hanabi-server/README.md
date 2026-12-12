@@ -10,33 +10,38 @@ crates/hanabi-server/
 ├── Dockerfile
 ├── README.md
 ├── migrations/
-│   └── 0001_initial_schema.sql
+│   ├── 0001_initial_schema.sql
+│   └── 0002_p0_features.sql
 ├── src/
 │   ├── main.rs            # CLI/env entrypoint, DB init, HTTP server startup
 │   ├── lib.rs             # AppState, build_app, build_state_and_workers
 │   ├── config.rs          # ServerConfig (clap CLI + env vars)
 │   ├── auth.rs            # Bearer token authentication extractors
 │   ├── error.rs           # ApiError -> HTTP response mapping
-│   ├── sigma_service.rs   # Sigma linting, dry-run rule testing, ATT&CK coverage
+│   ├── sample_store.rs    # Bounded in-memory store for agent live sample tap events
+│   ├── sigma_service.rs   # Sigma linting, filter drafts, correlation dry-run, ATT&CK coverage, sources
 │   ├── sinks_worker.rs    # Background outbound webhook/sink delivery worker
 │   ├── stale_sweep.rs     # Periodic stale-agent sweep task
 │   ├── db/
 │   │   ├── mod.rs         # Embedded sqlx migrator, DB bootstrap, starter rule seeding
 │   │   ├── agents.rs      # Agent registry, status derivation, settings, tokens
-│   │   ├── alerts.rs      # Alert ingestion, 15-minute cluster bucketing, dispositions
-│   │   ├── rules.rs       # Rule CRUD and deterministic ETag bundle computation
+│   │   ├── alerts.rs      # Alert ingestion, 15-minute cluster bucketing, dispositions, 24h aggregations
+│   │   ├── pipelines.rs   # Custom rsigma processing pipelines and schema routing config
+│   │   ├── rules.rs       # Rule/filter CRUD and deterministic ETag bundle computation
 │   │   └── sinks.rs       # Outbound sink CRUD and severity ranking
 │   └── routes/
 │       ├── mod.rs         # Axum router wiring and optional static SPA fallback
 │       ├── agent_cp.rs    # Agent enrollment, handshake, rule bundle, alerts, heartbeat
-│       ├── alerts.rs      # Cluster listing/detail/disposition and SSE event stream
-│       ├── management.rs  # Server identity, enrollment tokens, fleet, settings, sinks
-│       └── rules.rs       # Rule CRUD, lint, dry-run test, ATT&CK coverage
+│       ├── alerts.rs      # Cluster listing/detail/disposition, suppression draft, SSE event stream
+│       ├── management.rs  # Server identity, tokens, fleet, settings, sources, live samples, sinks
+│       ├── pipelines.rs   # Processing pipeline CRUD, YAML validation, schema routing/aliases
+│       └── rules.rs       # Rule & suppression policy CRUD, lint, dry-run test, ATT&CK coverage
 └── tests/
     ├── db_agents.rs
     ├── db_alerts.rs
     ├── db_rules.rs
     ├── db_sinks.rs
+    ├── sample_store.rs
     ├── sigma_service.rs
     └── e2e.rs
 ```
@@ -77,23 +82,35 @@ Configured via CLI flags or environment variables in `ServerConfig`:
 - `PUT /api/v1/agents/settings`
 - `GET /api/v1/agents`
 - `PATCH /api/v1/agents/{agent_id}/config`
+- `POST /api/v1/agents/{agent_id}/sample-tap`
 - `POST /api/v1/agents/{agent_id}/revoke`
 - `DELETE /api/v1/agents/{agent_id}`
+- `GET /api/v1/sources`
+- `GET /api/v1/samples`
 
 ### Clusters & SSE
 - `GET /api/v1/clusters`
 - `GET /api/v1/clusters/{id}`
 - `PATCH /api/v1/clusters/{id}/disposition`
+- `POST /api/v1/clusters/{id}/suppression-draft`
 - `GET /api/v1/stream/events`
 
-### Rules & ATT&CK Coverage
-- `GET /api/v1/rules`
+### Rules, Suppression Policies, Pipelines & ATT&CK Coverage
+- `GET /api/v1/rules` (optional `?kind=detection|correlation|filter`)
 - `POST /api/v1/rules`
 - `PUT /api/v1/rules/{id}`
 - `DELETE /api/v1/rules/{id}`
 - `POST /api/v1/rules/lint`
 - `POST /api/v1/rules/test`
-- `GET /api/v1/coverage`
+- `GET /api/v1/policies`
+- `POST /api/v1/policies`
+- `GET /api/v1/coverage` (optional `?preset=...&format=json|csv`)
+- `GET /api/v1/pipelines`
+- `POST /api/v1/pipelines`
+- `PUT /api/v1/pipelines/{id}`
+- `DELETE /api/v1/pipelines/{id}`
+- `POST /api/v1/pipelines/validate`
+- `PUT /api/v1/pipelines/routing`
 
 ### Outbound Sinks
 - `GET /api/v1/sinks`
@@ -125,7 +142,8 @@ All tests live under `crates/hanabi-server/tests/`:
 - `db_alerts.rs`: 15-minute alert cluster bucketing
 - `db_rules.rs`: Deterministic rule bundle ETag computation
 - `db_sinks.rs`: Severity level ranking
-- `sigma_service.rs`: Sigma YAML linting, dry-run rule testing, and ATT&CK coverage calculation
+- `sample_store.rs`: Bounded live sample tap buffer filtering and eviction
+- `sigma_service.rs`: Sigma YAML linting, suppression drafts, correlation dry-run testing, pipeline routing, ATT&CK coverage/drift calculation, and sources inventory
 - `e2e.rs`: Full end-to-end server + agent lifecycle and detection pipeline test (runs when `HANABI_TEST_DATABASE_URL` is set; skips cleanly when unset)
 
 ```sh

@@ -10,6 +10,8 @@ pub mod db;
 pub mod error;
 /// Axum HTTP route handlers and router wiring.
 pub mod routes;
+/// Bounded in-memory store for live agent sample tap events.
+pub mod sample_store;
 /// Sigma YAML linting, dry-run rule testing, and ATT&CK coverage services.
 pub mod sigma_service;
 /// Asynchronous outbound webhook and Splunk HEC delivery worker.
@@ -18,6 +20,7 @@ pub mod sinks_worker;
 pub mod stale_sweep;
 
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -28,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::ServerConfig;
 use crate::db::{ServerIdentity, bootstrap_server_state};
+use crate::sample_store::SampleTapStore;
 use crate::sinks_worker::{SinkDeliveryJob, spawn_sinks_worker};
 use crate::stale_sweep::spawn_stale_sweep;
 
@@ -44,6 +48,8 @@ pub struct AppState {
     pub sink_tx: mpsc::Sender<SinkDeliveryJob>,
     /// Shared HTTP client for outbound sink test and delivery requests.
     pub http_client: reqwest::Client,
+    /// In-memory bounded ring buffer storing live sample tap events from agents.
+    pub sample_store: Arc<RwLock<SampleTapStore>>,
 }
 
 /// Builds the full Axum [`Router`] with all API routes and optional static SPA fallback.
@@ -75,5 +81,6 @@ pub async fn build_state_and_workers(
         sse_tx,
         sink_tx,
         http_client,
+        sample_store: Arc::new(RwLock::new(SampleTapStore::new())),
     })
 }

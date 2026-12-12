@@ -32,6 +32,12 @@ pub struct AgentConfig {
     /// Whether Sigma correlation rules are evaluated on the agent.
     #[serde(default)]
     pub enable_correlation: bool,
+    /// Whether bounded on-demand live sample tapping is active on the agent.
+    #[serde(default)]
+    pub sample_tap_enabled: bool,
+    /// Maximum number of live sample events retained per schema between heartbeats (`1..=100`).
+    #[serde(default = "default_sample_tap_cap_per_schema")]
+    pub sample_tap_cap_per_schema: usize,
 }
 
 impl Default for AgentConfig {
@@ -43,6 +49,8 @@ impl Default for AgentConfig {
             flush_interval_ms: default_flush_interval_ms(),
             buffer_cap: default_buffer_cap(),
             enable_correlation: false,
+            sample_tap_enabled: false,
+            sample_tap_cap_per_schema: default_sample_tap_cap_per_schema(),
         }
     }
 }
@@ -61,6 +69,9 @@ fn default_flush_interval_ms() -> u64 {
 }
 fn default_buffer_cap() -> usize {
     10000
+}
+fn default_sample_tap_cap_per_schema() -> usize {
+    10
 }
 
 fn validate_range<T: PartialOrd + std::fmt::Display>(
@@ -95,6 +106,12 @@ impl AgentConfig {
         validate_range("batch_size", self.batch_size, 1, 5000)?;
         validate_range("flush_interval_ms", self.flush_interval_ms, 100, 60000)?;
         validate_range("buffer_cap", self.buffer_cap, 100, 500000)?;
+        validate_range(
+            "sample_tap_cap_per_schema",
+            self.sample_tap_cap_per_schema,
+            1,
+            100,
+        )?;
         Ok(())
     }
 
@@ -115,6 +132,12 @@ impl AgentConfig {
             enable_correlation: overrides
                 .enable_correlation
                 .unwrap_or(self.enable_correlation),
+            sample_tap_enabled: overrides
+                .sample_tap_enabled
+                .unwrap_or(self.sample_tap_enabled),
+            sample_tap_cap_per_schema: overrides
+                .sample_tap_cap_per_schema
+                .unwrap_or(self.sample_tap_cap_per_schema),
         }
     }
 }
@@ -140,6 +163,12 @@ pub struct AgentConfigOverrides {
     /// Optional override for `enable_correlation`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enable_correlation: Option<bool>,
+    /// Optional override for `sample_tap_enabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_tap_enabled: Option<bool>,
+    /// Optional override for `sample_tap_cap_per_schema`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_tap_cap_per_schema: Option<usize>,
 }
 
 impl AgentConfigOverrides {
@@ -151,6 +180,8 @@ impl AgentConfigOverrides {
             || self.flush_interval_ms.is_some()
             || self.buffer_cap.is_some()
             || self.enable_correlation.is_some()
+            || self.sample_tap_enabled.is_some()
+            || self.sample_tap_cap_per_schema.is_some()
     }
 
     /// Validates that every populated override field falls within allowed bounds.
@@ -174,6 +205,9 @@ impl AgentConfigOverrides {
         if let Some(v) = self.buffer_cap {
             validate_range("buffer_cap", v, 100, 500000)?;
         }
+        if let Some(v) = self.sample_tap_cap_per_schema {
+            validate_range("sample_tap_cap_per_schema", v, 1, 100)?;
+        }
         Ok(())
     }
 
@@ -196,6 +230,12 @@ impl AgentConfigOverrides {
         }
         if let Some(v) = patch.enable_correlation {
             self.enable_correlation = v;
+        }
+        if let Some(v) = patch.sample_tap_enabled {
+            self.sample_tap_enabled = v;
+        }
+        if let Some(v) = patch.sample_tap_cap_per_schema {
+            self.sample_tap_cap_per_schema = v;
         }
     }
 }
@@ -232,6 +272,12 @@ pub struct AgentConfigPatch {
     /// Patch for `enable_correlation`.
     #[serde(default, deserialize_with = "deserialize_patch_field")]
     pub enable_correlation: Option<Option<bool>>,
+    /// Patch for `sample_tap_enabled`.
+    #[serde(default, deserialize_with = "deserialize_patch_field")]
+    pub sample_tap_enabled: Option<Option<bool>>,
+    /// Patch for `sample_tap_cap_per_schema`.
+    #[serde(default, deserialize_with = "deserialize_patch_field")]
+    pub sample_tap_cap_per_schema: Option<Option<usize>>,
 }
 
 /// Formats the combined global and per-agent override versions as `g<global>-o<override>`.

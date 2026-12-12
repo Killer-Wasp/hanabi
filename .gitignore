@@ -4,3 +4,4 @@
 .env
 agent-creds.json
 checkpoint.json
+.DS_Store

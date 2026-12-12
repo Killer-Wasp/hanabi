@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
@@ -307,4 +308,91 @@ pub async fn update_cluster_disposition(
     .ok_or_else(|| ApiError::NotFound(format!("cluster {id} not found")))?;
 
     map_cluster_row(&row)
+}
+
+/// 24-hour alert and cluster volume metrics aggregated per classified schema.
+#[derive(Debug, Clone, Default)]
+pub struct SchemaAlertVolume24h {
+    /// Dominant detected log format for alerts in this schema.
+    pub detected_format: String,
+    /// Total alert hits in the last 24 hours.
+    pub alert_count_24h: i64,
+    /// Distinct alert clusters touched in the last 24 hours.
+    pub cluster_count_24h: i64,
+    /// Critical severity alert count in the last 24 hours.
+    pub critical_count: i64,
+    /// High severity alert count in the last 24 hours.
+    pub high_count: i64,
+    /// Medium severity alert count in the last 24 hours.
+    pub medium_count: i64,
+}
+
+/// Queries 24-hour alert volume and severity breakdown grouped by `detected_schema`.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
+pub async fn query_alert_volume_by_schema_24h(
+    pool: &PgPool,
+) -> Result<HashMap<String, SchemaAlertVolume24h>, ApiError> {
+    let rows = query::<Postgres>(
+        r#"
+        SELECT
+            detected_schema,
+            MIN(detected_format) AS detected_format,
+            COUNT(*)::bigint AS alert_count,
+            COUNT(DISTINCT cluster_id)::bigint AS cluster_count,
+            COUNT(*) FILTER (WHERE severity = 'critical')::bigint AS critical_count,
+            COUNT(*) FILTER (WHERE severity = 'high')::bigint AS high_count,
+            COUNT(*) FILTER (WHERE severity = 'medium')::bigint AS medium_count
+        FROM alerts
+        WHERE ingested_at >= now() - interval '24 hours'
+        GROUP BY detected_schema
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let schema: String = row.try_get("detected_schema")?;
+        out.insert(
+            schema,
+            SchemaAlertVolume24h {
+                detected_format: row.try_get("detected_format")?,
+                alert_count_24h: row.try_get("alert_count")?,
+                cluster_count_24h: row.try_get("cluster_count")?,
+                critical_count: row.try_get("critical_count")?,
+                high_count: row.try_get("high_count")?,
+                medium_count: row.try_get("medium_count")?,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// Queries 24-hour alert hit counts grouped by `rule_id`.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] if querying PostgreSQL fails.
+pub async fn query_alert_counts_by_rule_24h(pool: &PgPool) -> Result<HashMap<Uuid, i64>, ApiError> {
+    let rows = query::<Postgres>(
+        r#"
+        SELECT rule_id, COUNT(*)::bigint AS alert_count
+        FROM alerts
+        WHERE ingested_at >= now() - interval '24 hours'
+        GROUP BY rule_id
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let rule_id: Uuid = row.try_get("rule_id")?;
+        let count: i64 = row.try_get("alert_count")?;
+        out.insert(rule_id, count);
+    }
+    Ok(out)
 }

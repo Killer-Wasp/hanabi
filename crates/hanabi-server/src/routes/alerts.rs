@@ -6,8 +6,9 @@ use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::Stream;
-use hanabi_common::dto::{SseEvent, UpdateDispositionRequest};
+use hanabi_common::dto::{SseEvent, SuppressionDraftResponse, UpdateDispositionRequest};
 use serde::Deserialize;
+use serde_json::json;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
@@ -16,7 +17,9 @@ use crate::AppState;
 use crate::db::alerts::{
     ClusterListFilter, get_cluster_detail, list_clusters, update_cluster_disposition,
 };
+use crate::db::rules::get_rule;
 use crate::error::ApiError;
+use crate::sigma_service::generate_suppression_filter_yaml;
 
 /// Query parameters accepted by `GET /api/v1/clusters`.
 #[derive(Debug, Default, Deserialize)]
@@ -80,8 +83,44 @@ pub async fn patch_disposition(
     Json(req): Json<UpdateDispositionRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     let updated = update_cluster_disposition(&state.pool, id, req).await?;
-    let _ = state.sse_tx.send(SseEvent::AlertCluster(updated.clone()));
+    let _ = state
+        .sse_tx
+        .send(SseEvent::AlertCluster(Box::new(updated.clone())));
     Ok(Json(updated))
+}
+
+/// `POST /api/v1/clusters/{id}/suppression-draft` handler generating a scoped Sigma `filter` YAML
+/// snippet from the cluster's rule, `entity_key`, and latest alert `matched_fields`.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] if the cluster or its rule does not exist.
+pub async fn post_suppression_draft(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    let detail = get_cluster_detail(&state.pool, id).await?;
+    let rule = get_rule(&state.pool, detail.cluster.rule_id).await?;
+    let matched_fields = detail
+        .alerts
+        .first()
+        .map(|a| a.matched_fields.clone())
+        .unwrap_or_else(|| json!({}));
+    let note = if detail.cluster.disposition_note.trim().is_empty() {
+        None
+    } else {
+        Some(detail.cluster.disposition_note.as_str())
+    };
+    let yaml_content =
+        generate_suppression_filter_yaml(&rule, &detail.cluster.entity_key, &matched_fields, note);
+
+    Ok(Json(SuppressionDraftResponse {
+        yaml_content,
+        target_rule_id: rule.id,
+        target_sigma_id: rule.sigma_id,
+        target_rule_title: rule.title,
+        entity_key: detail.cluster.entity_key,
+    }))
 }
 
 /// `GET /api/v1/stream/events` handler streaming real-time SSE alert cluster and agent updates.
