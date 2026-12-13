@@ -669,6 +669,7 @@
     .page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
     .mantine-Paper-root {
+      min-width: 0;
       background: var(--mantine-color-surface);
       border: 1px solid var(--mantine-color-default-border);
       border-radius: var(--mantine-radius-md);
@@ -695,6 +696,7 @@
     }
 
     .chart-card {
+      min-width: 0;
       background: var(--mantine-color-surface);
       border: 1px solid var(--mantine-color-default-border);
       border-radius: var(--mantine-radius-md);
@@ -720,6 +722,8 @@
       gap: 10px;
       margin-bottom: 18px;
     }
+    .triage-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .source-volume-row { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 
     .funnel-step {
       background: var(--mantine-color-surface);
@@ -1222,23 +1226,34 @@
     .hidden { display: none !important; }
     .mono { font-family: var(--mantine-font-family-monospace); }
     .dimmed { color: var(--mantine-color-dimmed); }
+    .mobile-nav { display: none; }
+    .text-action { appearance: none; border: 0; padding: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+    .text-action:hover { text-decoration: underline; }
 
     @media (max-width: 1260px) {
-      .workbench-3pane { grid-template-columns: 1fr; }
-      .analytics-strip { grid-template-columns: 1fr; }
+      .workbench-3pane, .workbench-3pane.tester-collapsed { grid-template-columns: minmax(0, 1fr); }
+      .analytics-strip { grid-template-columns: minmax(0, 1fr); }
       .funnel-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
     @media (max-width: 1120px) {
-      .overview-split, .workbench-split, .agents-grid, .topology-grid { grid-template-columns: 1fr; }
+      .overview-split, .workbench-split, .agents-grid, .topology-grid { grid-template-columns: minmax(0, 1fr); }
       .agent-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
     @media (max-width: 760px) {
       .mantine-AppShell-navbar { display: none; }
+      .mobile-nav { display: block; max-width: 145px; }
+      .header-crumb, .spotlight-trigger, #mantineSpecBtn, #notifBellBtn { display: none; }
+      .header-left { min-width: 0; }
+      .fleet-pill { white-space: normal; }
+      .token-search-box { min-width: min(260px, 100%); }
       .settings-grid, .funnel-ribbon { grid-template-columns: 1fr; }
       .mantine-AppShell-header { padding: 0 14px; }
       .mantine-AppShell-main { padding: 16px; }
+      .triage-summary { grid-template-columns: minmax(0, 1fr); }
+      .source-volume-row { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; }
+      .source-volume-bar { grid-column: 1 / -1; grid-row: 2; }
     }
   </style>
 </head>
@@ -1255,7 +1270,7 @@
             </svg>
           </div>
           <span class="brand-name">hanabi</span>
-          <span class="brand-badge">P0</span>
+          <span class="brand-badge">Preview</span>
         </div>
         <button class="navbar-toggle" id="sidebarToggleBtn" title="Collapse navbar" aria-label="Collapse navbar">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1314,7 +1329,7 @@
           <button class="mantine-NavLink-root" data-mantine-component="NavLink" data-view="flows">
             <span class="nav-item-left">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-              <span class="nav-label">Finding Flows</span>
+            <span class="nav-label">Outbound Sinks</span>
             </span>
             <span class="nav-badge nav-badge-dark" id="navSinksBadge">2</span>
           </button>
@@ -1362,7 +1377,7 @@
         <div class="mantine-Avatar-root" data-mantine-component="Avatar">AL</div>
         <div class="user-meta">
           <div class="user-name">Alice Lin</div>
-          <div class="user-role">Detection Lead · Ed25519</div>
+          <div class="user-role">Sample analyst</div>
         </div>
       </div>
     </aside>
@@ -1372,6 +1387,7 @@
       <header class="mantine-AppShell-header" data-mantine-component="AppShell.Header">
         <div class="header-left">
           <span class="header-crumb" id="topbarCrumb">Operate <span class="dimmed">›</span> Overview</span>
+          <select class="mantine-Select-input mobile-nav" id="mobileNav" aria-label="Navigate to view"></select>
         </div>
 
         <button class="spotlight-trigger" id="openCmdPaletteBtn" type="button" data-mantine-component="Spotlight">
@@ -1404,7 +1420,7 @@
 
   <!-- Mantine Drawer -->
   <div class="mantine-Overlay-root" id="drawerBackdrop"></div>
-  <aside class="mantine-Drawer-content" id="drawerPanel" data-mantine-component="Drawer" aria-hidden="true">
+  <aside class="mantine-Drawer-content" id="drawerPanel" data-mantine-component="Drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" inert>
     <div class="drawer-header">
       <div>
         <div id="drawerTitle" style="font-size: 16px; font-weight: 700;"></div>
@@ -1420,8 +1436,8 @@
 
   <!-- Mantine Modal / Spotlight -->
   <div class="mantine-Overlay-root" id="modalBackdrop"></div>
-  <div class="mantine-Modal-inner" id="modalWrap" aria-hidden="true">
-    <div class="mantine-Modal-content" data-mantine-component="Modal" role="dialog" aria-modal="true">
+  <div class="mantine-Modal-inner" id="modalWrap" aria-hidden="true" inert>
+    <div class="mantine-Modal-content" data-mantine-component="Modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-header">
         <div id="modalTitle" style="font-size: 15px; font-weight: 700;"></div>
         <button class="mantine-ActionIcon-root" id="closeModalBtn" type="button" aria-label="Close modal">
@@ -1433,13 +1449,25 @@
   </div>
 
   <!-- Mantine Notifications -->
-  <div class="mantine-Notifications-root" id="toastStack" data-mantine-component="Notifications"></div>
+  <div class="mantine-Notifications-root" id="toastStack" data-mantine-component="Notifications" role="status"></div>
 
   <script>
+    const SERVER_WORKBENCH = /^https?:$/.test(location.protocol) && new URLSearchParams(location.search).get("workbench") === "server";
+
+    const AGENT_SETTINGS = [
+      { key: "sync_interval_secs", min: 5, max: 3600 },
+      { key: "heartbeat_interval_secs", min: 5, max: 300 },
+      { key: "batch_size", min: 1, max: 5000 },
+      { key: "flush_interval_ms", min: 100, max: 60000 },
+      { key: "buffer_cap", min: 100, max: 500000 },
+      { key: "sample_tap_cap_per_schema", min: 1, max: 100 },
+      { key: "enable_correlation", boolean: true, hint: "per-shard rsigma" },
+      { key: "sample_tap_enabled", boolean: true, hint: "bounded capture" }
+    ];
+
     const SERVER_IDENTITY = {
       server_id: "7f41e8c2-91a4-4f88-a23d-b9e7012c4a10",
-      server_pubkey: "K9x2mP8qR5vL3nT6wY1zB4cF7hJ0kM3pQ6sV9yA2dE4=",
-      server_url: "https://hanabi.prod-us-east.internal:8080"
+      server_pubkey: "K9x2mP8qR5vL3nT6wY1zB4cF7hJ0kM3pQ6sV9yA2dE4="
     };
 
     const MANTINE_THEME_SNIPPET = `import { createTheme, MantineProvider } from '@mantine/core';
@@ -1482,7 +1510,10 @@ export const hanabiTheme = createTheme({
       clusterSearchTokens: [],
       clusterSearch: "",
       rulePackFilter: "all",
+      ruleSearch: "",
+      ruleTechnique: null,
       selectedRuleId: "r-1004",
+      ruleDrafts: new Map(),
       showInlineTester: true,
       testerMode: "tap",
       selectedTapIndex: 0,
@@ -1490,6 +1521,7 @@ export const hanabiTheme = createTheme({
       dryRunCorrelation: false,
       dryRunApplyFilters: true,
       dryRunResults: null,
+      dryRunInput: null,
       selectedPolicyId: "pol-1",
       selectedPipelineId: "pipe-builtin-ecs_windows",
       selectedTechId: "T1059.001",
@@ -1503,7 +1535,7 @@ export const hanabiTheme = createTheme({
         flush_interval_ms: 1000,
         buffer_cap: 10000,
         enable_correlation: false,
-        sample_tap_enabled: true,
+        sample_tap_enabled: false,
         sample_tap_cap_per_schema: 10
       },
       alertBuckets24h: [
@@ -2095,13 +2127,13 @@ export const hanabiTheme = createTheme({
         }
       ],
       tokens: [
-        { id: "tok-1", name: "ecs-kinesis-prod", max_uses: null, used_count: 4, expires: "Never", status: "Active" },
-        { id: "tok-2", name: "k8s-http-collectors", max_uses: 25, used_count: 7, expires: "2027-03-01", status: "Active" },
-        { id: "tok-3", name: "dev-local-bootstrap", max_uses: 5, used_count: 2, expires: "2026-12-31", status: "Active" }
+        { id: "tok-1", name: "ecs-kinesis-prod", max_uses: null, used_count: 4, expires_at: null, status: "Active" },
+        { id: "tok-2", name: "k8s-http-collectors", max_uses: 25, used_count: 7, expires_at: "2027-03-01T00:00:00Z", status: "Active" },
+        { id: "tok-3", name: "dev-local-bootstrap", max_uses: 5, used_count: 2, expires_at: "2026-12-31T00:00:00Z", status: "Active" }
       ],
       sinks: [
-        { id: "sink-1", name: "Slack #secops-alerts", sink_type: "webhook", endpoint_url: "https://hooks.slack.com/services/T000/B000/hanabi", min_severity: "high", predicate: "severity >= high AND pack != 'custom'", delivered_24h: 11, latency_ms: 41, enabled: true, last_test: "200 OK · 41ms" },
-        { id: "sink-2", name: "splunk-prod-hec", sink_type: "splunk_hec", endpoint_url: "https://hec.splunk.internal:8088/services/collector", min_severity: "medium", predicate: "all clusters (is_new = true)", delivered_24h: 8, latency_ms: 38, enabled: true, last_test: "200 OK · 38ms" }
+        { id: "sink-1", name: "Slack #secops-alerts", sink_type: "webhook", endpoint_url: "https://webhook.example.test/hanabi", min_severity: "high", has_auth_header: false, enabled: true, test: { success: true, status_code: 200 } },
+        { id: "sink-2", name: "Splunk HEC", sink_type: "splunk_hec", endpoint_url: "https://splunk.example.test:8088/services/collector", min_severity: "medium", has_auth_header: true, enabled: true, test: { success: false, status_code: 401, error: "Authorization rejected" } }
       ]
     };
 
@@ -2202,12 +2234,86 @@ export const hanabiTheme = createTheme({
       }, 2800);
     }
 
-    function copyText(text, label = "Copied to clipboard") {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(() => showToast(label, "success")).catch(() => showToast(label, "success"));
-      } else {
+    async function copyText(text, label = "Copied to clipboard") {
+      try {
+        await navigator.clipboard.writeText(text);
         showToast(label, "success");
+      } catch {
+        showToast("Clipboard unavailable. Select and copy the text manually.", "error");
       }
+    }
+
+    async function postWorkbench(path, payload) {
+      const response = await fetch(`/api/v1/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000)
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result) throw new Error(result?.error || `Server returned HTTP ${response.status}`);
+      return result;
+    }
+
+    function renderDiagnostics(diagnostics) {
+      return diagnostics.map((d) => `
+        <li>${d.line == null ? "" : `Line ${esc(d.line)}${d.column == null ? "" : `, column ${esc(d.column)}`} · `}
+          <strong>${esc(d.severity)}</strong> ${esc(d.message)} ${d.path ? `<code>${esc(d.path)}</code>` : ""}</li>
+      `).join("");
+    }
+
+    function currentRule() {
+      return state.rules.find((r) => r.id === state.selectedRuleId);
+    }
+
+    function setDryRunFeedback(message) {
+      const feedback = $("dryRunFeedback");
+      if (!feedback) return;
+      feedback.textContent = message;
+      feedback.classList.toggle("hidden", !message);
+    }
+
+    function clearDryRunResults() {
+      state.dryRunResults = null;
+      $("dryRunResults")?.replaceChildren();
+      setDryRunFeedback("");
+    }
+
+    function openRule(id) {
+      state.selectedRuleId = id;
+      state.ruleSearch = "";
+      state.rulePackFilter = "all";
+      state.ruleTechnique = null;
+      state.dryRunResults = null;
+      navigate("rules");
+    }
+
+    function previewUuid() {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+
+    function createRuleDraft(tech = null, tactic = "") {
+      const id = previewUuid();
+      const logsource = {
+        ecs_windows: "product: windows\n  category: process_creation",
+        ecs_macos: "product: macos\n  category: process_creation",
+        syslog: "product: linux\n  service: syslog",
+        aws_cloudtrail: "product: aws\n  service: cloudtrail",
+        cef: "category: firewall"
+      }[tech?.expected[0]] || "category: generic";
+      const title = tech ? `Detect ${tech.name} (${tech.id})` : "New Sigma Rule";
+      const tags = tech ? [`attack.${tactic.toLowerCase().replace(/[^a-z]+/g, "_")}`, `attack.${tech.id.toLowerCase()}`] : [];
+      state.rules.unshift({ id, sigma_id: id, title, pack: "custom", kind: "detection", level: "medium", enabled: false,
+        logsource: logsource.replace(/\n\s*/g, " / "), tags, version: 0,
+        yaml: `title: ${JSON.stringify(title)}\nid: ${id}\nstatus: experimental\nlogsource:\n  ${logsource}\ndetection:\n  selection:\n    field: 'replace with expected value'\n  condition: selection\nlevel: medium${tags.length ? `\ntags:\n  - ${tags.join("\n  - ")}` : ""}`
+      });
+      if (tech) tech.ruleIds.push(id);
+      openRule(id);
+      $("ruleYamlEditor").focus();
     }
 
     function downloadFile(filename, content, mime) {
@@ -2223,7 +2329,11 @@ export const hanabiTheme = createTheme({
     }
 
     function kvChip(key, val, variant = "") {
-      return `<button type="button" class="kv-chip ${variant}" data-token-filter="${esc(key)}:${esc(val)}" title="Click to filter by ${esc(key)}:${esc(val)}"><span class="kv-chip-k">${esc(key)}</span><span class="kv-chip-v">${esc(val)}</span></button>`;
+      const content = `<span class="kv-chip-k">${esc(key)}</span><span class="kv-chip-v">${esc(val)}</span>`;
+      const token = `${key}:${val}`;
+      return ["schema", "format", "pack", "attack", "host", "agent", "user", "src"].includes(key)
+        ? `<button type="button" class="kv-chip ${variant}" data-token-filter="${esc(token)}" title="Filter alerts by ${esc(token)}">${content}</button>`
+        : `<span class="kv-chip ${variant}">${content}</span>`;
     }
 
     function sevBadge(sev) {
@@ -2319,7 +2429,7 @@ export const hanabiTheme = createTheme({
       const onlineAgents = state.agents.filter((a) => a.status === "online").length;
       const degradedAgents = state.agents.filter((a) => a.status === "degraded").length;
       const totalEps = state.agents.reduce((acc, a) => acc + a.eps, 0);
-      const suppressed24h = state.policies.filter((p) => p.enabled).reduce((acc, p) => acc + p.suppressed_24h, 0);
+      const suppressed24h = state.policies.reduce((acc, p) => acc + p.suppressed_24h, 0);
       const avgParseHealth = state.sources.length
         ? (state.sources.reduce((acc, s) => acc + s.parse_health, 0) / state.sources.length).toFixed(2)
         : "100.00";
@@ -2353,10 +2463,10 @@ export const hanabiTheme = createTheme({
       $("navSourcesBadge").textContent = state.sources.length;
 
       const dot = $("topFleetDot");
-      dot.className = "status-dot " + (c.degradedAgents > 0 ? "dot-amber" : "dot-green");
-      $("topFleetText").textContent = c.degradedAgents > 0
-        ? `${c.onlineAgents}/${c.totalAgents} Online · ${c.degradedAgents} Degraded`
-        : `${c.onlineAgents}/${c.totalAgents} Agents Online`;
+      const staleAgents = state.agents.filter((agent) => agent.status === "stale").length;
+      const issues = [c.degradedAgents && `${c.degradedAgents} Degraded`, staleAgents && `${staleAgents} Stale`].filter(Boolean);
+      dot.className = `status-dot ${c.onlineAgents === c.totalAgents ? "dot-green" : c.onlineAgents ? "dot-amber" : "dot-red"}`;
+      $("topFleetText").textContent = [`${c.onlineAgents}/${c.totalAgents} Online`, ...issues].join(" · ");
 
       const crumbs = {
         overview: ["Operate", "Overview"],
@@ -2365,7 +2475,7 @@ export const hanabiTheme = createTheme({
         rules: ["Detection", "Sigma Rules & Workbench"],
         policies: ["Detection", "Suppression Policies"],
         pipelines: ["Detection", "Pipelines & Aliases"],
-        flows: ["Detection", "Finding Flows"],
+        flows: ["Detection", "Outbound Sinks"],
         topology: ["Pipeline & Fleet", "Topology"],
         sources: ["Pipeline & Fleet", "Discovered Sources"],
         fleet: ["Pipeline & Fleet", "Agent Fleet"],
@@ -2377,7 +2487,10 @@ export const hanabiTheme = createTheme({
 
       document.querySelectorAll(".mantine-NavLink-root[data-view]").forEach((btn) => {
         btn.setAttribute("data-active", btn.dataset.view === state.activeView ? "true" : "false");
+        if (btn.dataset.view === state.activeView) btn.setAttribute("aria-current", "page");
+        else btn.removeAttribute("aria-current");
       });
+      $("mobileNav").value = state.activeView;
     }
 
     function navigate(view) {
@@ -2405,7 +2518,7 @@ export const hanabiTheme = createTheme({
           { view: "rules", label: "Sigma Rules" },
           { view: "policies", label: `Suppression Policies (${state.policies.length})` },
           { view: "pipelines", label: "Pipelines & Aliases" },
-          { view: "flows", label: "Finding Flows" }
+          { view: "flows", label: "Outbound Sinks" }
         ];
       } else if (PIPELINE_VIEWS.includes(v)) {
         tabs = [
@@ -2536,14 +2649,14 @@ export const hanabiTheme = createTheme({
       const c = getActiveCounts();
       const rawMatches = c.totalHits + c.suppressed24h;
       const steps = [
-        { label: "1. Events Ingested", val: "12.71M", sub: `${(c.totalEps / 1000).toFixed(1)}k live EPS`, tone: "var(--mantine-color-text)" },
-        { label: "2. Raw Sigma Matches", val: String(rawMatches), sub: "99.99% pre-SIEM reduction", tone: "var(--mantine-primary-color-light-color)" },
-        { label: "3. Policy Suppressed", val: String(c.suppressed24h), sub: `${state.policies.filter((p) => p.enabled).length} active Sigma filters`, tone: "var(--mantine-color-teal-text)" },
-        { label: "4. 15m Alert Clusters", val: String(c.totalClusters), sub: `${(c.totalHits / Math.max(1, c.totalClusters)).toFixed(1)}x cluster compression`, tone: "var(--mantine-color-orange-text)" },
-        { label: "5. Finding Flows Sent", val: "19", sub: `${state.sinks.filter((s) => s.enabled).length} active destinations`, tone: "var(--mantine-color-red-text)" }
+        { label: "Events Ingested", val: "12.71M", sub: `${(c.totalEps / 1000).toFixed(1)}k sample EPS`, tone: "var(--mantine-color-text)" },
+        { label: "Raw Sigma Matches", val: String(rawMatches), sub: `${c.totalHits} hits after suppression`, tone: "var(--mantine-primary-color-light-color)" },
+        { label: "Policy Suppressed", val: String(c.suppressed24h), sub: `${state.policies.filter((p) => p.enabled).length} active Sigma filters`, tone: "var(--mantine-color-teal-text)" },
+        { label: "15m Alert Clusters", val: String(c.totalClusters), sub: `${(c.totalHits / Math.max(1, c.totalClusters)).toFixed(1)}× cluster compression`, tone: "var(--mantine-color-orange-text)" },
+        { label: "Sink Deliveries", val: "19", sub: `${state.sinks.filter((s) => s.enabled).length} active destinations`, tone: "var(--mantine-color-red-text)" }
       ];
       return `
-        <section class="funnel-ribbon">
+        <section class="funnel-ribbon" aria-label="Example reduction funnel">
           ${steps.map((s) => `
             <div class="funnel-step" data-mantine-component="Paper">
               <span class="funnel-step-label">${esc(s.label)}</span>
@@ -2576,13 +2689,13 @@ export const hanabiTheme = createTheme({
       return `
         <tr class="mantine-Table-tr" data-hover="true" data-cluster-id="${esc(c.id)}">
           <td>
-            <div class="cluster-title"><span class="cluster-id">#${esc(c.id)}</span>${esc(c.rule_title)} on <span class="mono">${esc(c.entity_key)}</span></div>
+            <button class="cluster-title text-action" type="button"><span class="cluster-id">#${esc(c.id)}</span>${esc(c.rule_title)} on <span class="mono">${esc(c.entity_key)}</span></button>
             <div class="cluster-tags">
               ${c.kvTags.map(([k, v], i) => kvChip(k, v, i === 1 ? "accent" : "")).join("")}
             </div>
           </td>
           <td>${sevBadge(c.severity)}</td>
-          <td>${kvChip("schema", c.schema, c.schema === "cef" ? "warn" : "")}</td>
+          <td><div class="cluster-tags">${kvChip("schema", c.schema, c.schema === "cef" ? "warn" : "")}${kvChip("format", c.detected_format)}</div></td>
           <td>${statusBadge(c.status)}</td>
           <td><span class="hit-meta ${esc(c.slaTone)}">${clockSvg} ${c.hit_count} hits · ${esc(c.last_seen_label)}</span></td>
         </tr>
@@ -2597,7 +2710,7 @@ export const hanabiTheme = createTheme({
         <div class="page-header">
           <div>
             <h1 class="page-title">Detection Operations Overview</h1>
-            <p class="page-subtitle"><strong>hanabi-server</strong> · SSE stream live · <code class="mono">rsigma v0.30</code> pipelines &amp; Sigma filters active</p>
+            <p class="page-subtitle">Sample alerts, fleet health, and detection coverage</p>
           </div>
           <div class="page-actions">
             <button class="mantine-Button-root" data-variant="default" data-nav="matrix">ATT&amp;CK Matrix</button>
@@ -2636,8 +2749,7 @@ export const hanabiTheme = createTheme({
 
           <div class="mantine-Paper-root" data-mantine-component="Paper">
             <div class="paper-header">
-              <h2 class="paper-title">Live Activity &amp; SSE Stream</h2>
-              <span class="mantine-Badge-root" data-variant="dot" data-color="teal"><span class="status-dot dot-green"></span> SSE Live</span>
+              <h2 class="paper-title">Activity Preview</h2>
             </div>
             <div class="mantine-Timeline-root" data-mantine-component="Timeline">
               <ul class="timeline-list">
@@ -2664,14 +2776,11 @@ export const hanabiTheme = createTheme({
     }
 
     function matchesSearchTokens(item) {
-      const hay = `${item.id} ${item.rule_title} ${item.entity_key} ${item.schema} ${item.pack} ${item.technique} ${item.kvTags.map(([k, v]) => `${k}:${v}`).join(" ")}`.toLowerCase();
-      for (const tok of state.clusterSearchTokens) {
-        if (!hay.includes(tok.toLowerCase())) return false;
-      }
-      if (state.clusterSearch.trim()) {
-        if (!hay.includes(state.clusterSearch.trim().toLowerCase())) return false;
-      }
-      return true;
+      const facets = [["schema", item.schema], ["format", item.detected_format], ["pack", item.pack], ["attack", item.technique],
+        ...item.kvTags, ...item.hits.map((hit) => ["agent", hit.agent])];
+      const tokens = new Set(facets.map(([key, value]) => `${key}:${value}`.toLowerCase()));
+      const hay = [item.id, item.rule_title, item.entity_key, ...facets.map(([, value]) => value)].join(" ").toLowerCase();
+      return state.clusterSearchTokens.every((token) => tokens.has(token.toLowerCase())) && hay.includes(state.clusterSearch.trim().toLowerCase());
     }
 
     function renderClustersView() {
@@ -2693,6 +2802,14 @@ export const hanabiTheme = createTheme({
           <div class="page-actions">
             <button class="mantine-Button-root" data-variant="default" id="simulateHitBtn">+ Simulate Live Alert</button>
           </div>
+        </div>
+
+        <div class="funnel-ribbon triage-summary" aria-label="Triage summary">
+          ${[
+            ["Open Critical / High", state.clusters.filter((cluster) => ["critical", "high"].includes(cluster.severity) && ["open", "investigating"].includes(cluster.status)).length],
+            ["Clusters in Sample (24h)", c.totalClusters],
+            ["Hits per Cluster", c.totalClusters ? `${(c.totalHits / c.totalClusters).toFixed(1)}×` : "—"]
+          ].map(([label, value]) => `<div class="mantine-Paper-root" style="padding:12px 14px;"><div class="dimmed">${label}</div><strong class="mono">${value}</strong></div>`).join("")}
         </div>
 
         <div class="mantine-Paper-root" data-mantine-component="Paper">
@@ -2725,7 +2842,7 @@ export const hanabiTheme = createTheme({
 
           <div class="filter-bar">
             <div class="mantine-SegmentedControl-root" data-mantine-component="SegmentedControl">
-              ${["all", "critical", "high", "medium"].map((sev) => `
+              ${["all", "critical", "high", "medium", "low", "informational"].map((sev) => `
                 <button class="mantine-SegmentedControl-control" data-active="${state.clusterFilterSeverity === sev}" data-sev-filter="${sev}">
                   ${sev === "all" ? "All Severities" : sev.charAt(0).toUpperCase() + sev.slice(1)}
                 </button>
@@ -2744,7 +2861,7 @@ export const hanabiTheme = createTheme({
                 ${state.clusterSearchTokens.map((t, idx) => `
                   <span class="token-chip">${esc(t)}<button type="button" data-remove-token="${idx}" aria-label="Remove token">×</button></span>
                 `).join("")}
-                <input class="token-search-input" id="clusterSearchInput" type="search" placeholder="Add token or filter entity, rule..." value="${esc(state.clusterSearch)}" />
+                <input class="token-search-input" id="clusterSearchInput" type="search" aria-label="Search alert clusters" placeholder="Add token or filter entity, rule..." value="${esc(state.clusterSearch)}" />
               </div>
             </div>
           </div>
@@ -2771,38 +2888,50 @@ export const hanabiTheme = createTheme({
     }
 
     function renderRulesView() {
-      const packs = ["all", "euc-windows", "euc-macos", "cloudtrail", "linux", "network-cef", "custom"];
-      const filtered = state.rules.filter((r) => state.rulePackFilter === "all" || r.pack === state.rulePackFilter);
-      const selected = state.rules.find((r) => r.id === state.selectedRuleId) || state.rules[0];
+      const packs = ["all", ...new Set(state.rules.map((rule) => rule.pack))];
+      const search = state.ruleSearch.trim().toLowerCase();
+      const filtered = state.rules.filter((r) =>
+        (state.rulePackFilter === "all" || r.pack === state.rulePackFilter) &&
+        (!state.ruleTechnique || state.ruleTechnique.ruleIds.includes(r.id)) &&
+        `${r.title} ${r.logsource} ${r.pack} ${r.tags.join(" ")}`.toLowerCase().includes(search));
+      const selected = currentRule();
       const activeSample = state.liveSamples[state.selectedTapIndex] || state.liveSamples[0];
       const fix = FIXTURES[state.dryRunFixture] || FIXTURES.beats;
+      const input = state.dryRunInput ?? (state.testerMode === "tap" ? activeSample.raw_line : fix.logs);
 
       const resultsHtml = state.dryRunResults
         ? state.dryRunResults.map((res) => `
             <div style="padding:10px 12px;border:1px solid var(--mantine-color-default-border);border-radius:var(--mantine-radius-md);background:var(--mantine-color-subtle);display:flex;flex-direction:column;gap:6px;">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
                 <div style="display:flex;align-items:center;gap:6px;">
-                  ${kvChip(res.format.toUpperCase(), res.schema)}
+                  ${kvChip(res.detected_format.toUpperCase(), res.detected_schema)}
                   ${res.suppressed
                     ? `<span class="mantine-Badge-root" data-variant="light" data-color="teal">Suppressed by Policy</span>`
-                    : res.is_correlation
+                    : res.matched_rules.some((rule) => rule.is_correlation)
                       ? `<span class="mantine-Badge-root" data-variant="light" data-color="violet">Correlation Fired</span>`
-                      : res.matched ? sevBadge(res.level) : `<span class="mantine-Badge-root" data-variant="light" data-color="gray">No Match</span>`}
+                      : res.matched ? sevBadge(res.matched_rules[0].level) : `<span class="mantine-Badge-root" data-variant="light" data-color="gray">No Match</span>`}
                 </div>
-                <span style="font-weight:600;font-size:12px;">${esc(res.ruleTitle)}</span>
               </div>
               <div class="mono" style="font-size:11px;word-break:break-all;">${esc(res.line)}</div>
-              ${res.matchedFields ? `<div style="font-size:11px;"><strong class="dimmed">Matched / Correlation:</strong> <code class="mono">${esc(res.matchedFields)}</code></div>` : ""}
+              <details><summary>Decoded event</summary><pre class="mantine-Code-root">${esc(JSON.stringify(res.decoded_json, null, 2))}</pre></details>
+              ${res.matched_rules.map((rule) => `
+                <details open>
+                  <summary>${esc(rule.rule_title)}</summary>
+                  <pre class="mantine-Code-root">${esc(JSON.stringify(rule.correlation_info ?? rule.matched_fields, null, 2))}</pre>
+                </details>
+              `).join("")}
             </div>
           `).join("")
-        : `<div class="dimmed" style="padding:16px;text-align:center;font-size:12px;">Run <strong>Evaluate with rsigma</strong> to inspect decoded schema, Sigma filter suppression, and correlation matches.</div>`;
+        : `<div class="dimmed" style="padding:12px;font-size:12px;">${SERVER_WORKBENCH
+          ? "Evaluate the current YAML against the input. Enabled policies and pipeline mappings come from this server."
+          : "Sample output illustrates the inspector. Open the Workbench section of Mantine Spec for local server setup."}</div>`;
 
       return `
         ${renderSectionSubTabs()}
         <div class="page-header">
           <div>
             <h1 class="page-title">Unified Sigma Rule Workbench</h1>
-            <p class="page-subtitle">Rule catalog, live <code class="mono">rsigma</code> YAML lint, and inline Live Sample Tap / Correlation dry-run in one screen</p>
+            <p class="page-subtitle">${SERVER_WORKBENCH ? "YAML lint and dry-run use this server. The catalog and saves use sample data." : "Browse sample rules, edit YAML, and inspect recorded log samples."}</p>
           </div>
           <div class="page-actions">
             <button class="mantine-Button-root" data-variant="default" id="toggleInlineTesterBtn">${state.showInlineTester ? "Hide Test Panel" : "Show Live Tap & Test"}</button>
@@ -2820,6 +2949,8 @@ export const hanabiTheme = createTheme({
                   </button>
                 `).join("")}
               </div>
+              <input class="mantine-Input-input" type="search" id="ruleSearchInput" aria-label="Search Sigma rules" placeholder="Search rules or logsource" value="${esc(state.ruleSearch)}" />
+              ${state.ruleTechnique ? `<button class="mantine-Button-root" data-variant="light" data-size="xs" id="clearRuleTechniqueBtn">${esc(state.ruleTechnique.id)} ×</button>` : ""}
             </div>
             <div class="table-wrap" style="max-height:580px;overflow-y:auto;">
               <table class="mantine-Table-table">
@@ -2834,21 +2965,21 @@ export const hanabiTheme = createTheme({
                   ${filtered.map((r) => `
                     <tr class="mantine-Table-tr" data-hover="true" data-select-rule="${esc(r.id)}" style="${r.id === selected.id ? "background:var(--mantine-primary-color-light);" : ""}">
                       <td>
-                        <div style="font-weight:600;font-size:12.5px;margin-bottom:4px;">${esc(r.title)}</div>
+                        <button type="button" class="text-action" style="font-weight:600;font-size:12.5px;margin-bottom:4px;">${esc(r.title)}</button>
                         <div class="cluster-tags">
-                          ${kvChip("pack", r.pack)}
-                          ${kvChip("src", r.logsource)}
+                          <span class="mantine-Pill-root">${esc(r.pack)}</span>
+                          <span class="mantine-Pill-root">${esc(r.logsource)}</span>
                         </div>
                       </td>
                       <td>${sevBadge(r.level)}</td>
                       <td>
                         <label class="mantine-Switch-root" onclick="event.stopPropagation()">
-                          <input type="checkbox" data-toggle-rule="${esc(r.id)}" ${r.enabled ? "checked" : ""} />
+                          <input type="checkbox" data-toggle-rule="${esc(r.id)}" aria-label="Enable ${esc(r.title)}" ${r.enabled ? "checked" : ""} ${r.version === 0 ? "disabled" : ""} />
                           <span class="mantine-Switch-track"></span>
                         </label>
                       </td>
                     </tr>
-                  `).join("")}
+                  `).join("") || `<tr><td colspan="3" class="dimmed">No rules match the current filters.</td></tr>`}
                 </tbody>
               </table>
             </div>
@@ -2858,16 +2989,17 @@ export const hanabiTheme = createTheme({
             <div class="paper-header">
               <div>
                 <h2 class="paper-title">${esc(selected.title)}</h2>
-                <div class="dimmed" style="font-size:11px;margin-top:2px;">sigma_id: <code class="mono">${esc(selected.sigma_id)}</code> · v${selected.version}</div>
+                <div class="dimmed" style="font-size:11px;margin-top:2px;">sigma_id <code class="mono">${esc(selected.sigma_id)}</code> · ${selected.version ? `v${selected.version}` : "Draft"}</div>
               </div>
-              <span class="mantine-Badge-root" data-variant="light" data-color="green" id="lintStatusPill">Valid Sigma · 0 errors</span>
+              <span class="mantine-Badge-root" data-variant="light" data-color="gray" id="lintStatusPill" role="status">${SERVER_WORKBENCH ? "Awaiting lint" : "Draft preview"}</span>
             </div>
             <div style="padding:14px;display:flex;flex-direction:column;gap:10px;">
-              <textarea class="mantine-Textarea-input" id="ruleYamlEditor" rows="19">${esc(selected.yaml)}</textarea>
+              <textarea class="mantine-Textarea-input" id="ruleYamlEditor" rows="19" aria-label="Sigma rule YAML">${esc(state.ruleDrafts.get(selected.id) ?? selected.yaml)}</textarea>
+              <ul id="lintDiagnostics" class="hidden" style="margin:0;padding-left:20px;"></ul>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                <button class="mantine-Button-root" data-variant="default" data-size="xs" id="lintRuleBtn">Run rsigma Lint</button>
+                ${SERVER_WORKBENCH ? `<button class="mantine-Button-root" data-variant="default" data-size="xs" id="lintRuleBtn">Run rsigma Lint</button>` : ""}
                 <div style="display:flex;gap:8px;">
-                  <button class="mantine-Button-root" data-variant="filled" data-size="xs" id="saveRuleYamlBtn">Save &amp; Push ETag</button>
+                  <button class="mantine-Button-root" data-variant="filled" data-size="xs" id="saveRuleYamlBtn">Save in Preview</button>
                 </div>
               </div>
             </div>
@@ -2878,7 +3010,7 @@ export const hanabiTheme = createTheme({
               <div class="paper-header">
                 <h2 class="paper-title">Live Tap &amp; Dry-Run</h2>
                 <div class="mantine-SegmentedControl-root">
-                  <button class="mantine-SegmentedControl-control" data-active="${state.testerMode === "tap"}" data-tester-mode="tap">Live Agent Tap</button>
+                  <button class="mantine-SegmentedControl-control" data-active="${state.testerMode === "tap"}" data-tester-mode="tap">Tap Samples</button>
                   <button class="mantine-SegmentedControl-control" data-active="${state.testerMode === "fixture"}" data-tester-mode="fixture">Fixtures</button>
                 </div>
               </div>
@@ -2891,27 +3023,28 @@ export const hanabiTheme = createTheme({
                   </div>
                   <div style="font-size:11px;font-weight:700;" class="dimmed">Raw Input (${esc(activeSample.agent_id)}) → Decoded JSON</div>
                   <pre class="mantine-Code-root" style="margin:0;max-height:110px;">${esc(JSON.stringify(activeSample.decoded_json, null, 2))}</pre>
-                  <textarea class="mantine-Textarea-input" id="dryRunInput" rows="4">${esc(activeSample.raw_line)}</textarea>
+                  <textarea class="mantine-Textarea-input" id="dryRunInput" rows="4" aria-label="Sample log lines">${esc(input)}</textarea>
                 ` : `
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     ${Object.entries(FIXTURES).map(([key, f]) => `
                       <button type="button" class="mantine-Button-root" data-variant="${state.dryRunFixture === key ? "filled" : "default"}" data-size="xs" data-fixture="${key}">${esc(f.label)}</button>
                     `).join("")}
                   </div>
-                  <textarea class="mantine-Textarea-input" id="dryRunInput" rows="6">${esc(fix.logs)}</textarea>
+                  <textarea class="mantine-Textarea-input" id="dryRunInput" rows="6" aria-label="Sample log lines">${esc(input)}</textarea>
                 `}
 
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;background:var(--mantine-color-subtle);border-radius:var(--mantine-radius-sm);">
+                ${SERVER_WORKBENCH ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;background:var(--mantine-color-subtle);border-radius:var(--mantine-radius-sm);">
                   <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
                     <input type="checkbox" id="dryCorrToggle" ${state.dryRunCorrelation ? "checked" : ""} /> Correlation
                   </label>
                   <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
-                    <input type="checkbox" id="dryFiltersToggle" ${state.dryRunApplyFilters ? "checked" : ""} /> Apply Policies (${state.policies.filter((p) => p.enabled).length})
+                    <input type="checkbox" id="dryFiltersToggle" ${state.dryRunApplyFilters ? "checked" : ""} /> Apply Server Policies
                   </label>
-                  <button class="mantine-Button-root" data-variant="filled" data-size="xs" id="runDryTestBtn">Evaluate</button>
-                </div>
+                  <button class="mantine-Button-root" data-variant="filled" data-size="xs" id="runDryTestBtn">Evaluate with rsigma</button>
+                </div>` : state.testerMode === "tap" ? `<button class="mantine-Button-root" data-variant="default" data-size="xs" id="previewTapResultBtn">Show Recorded Result</button>` : ""}
 
-                <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
+                <div id="dryRunFeedback" role="status" class="hidden"></div>
+                <div id="dryRunResults" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;">
                   ${resultsHtml}
                 </div>
               </div>
@@ -3177,19 +3310,19 @@ export const hanabiTheme = createTheme({
         { id: "agent-http", col: 1, title: "http-cloudtrail-prod-1", meta: "rsigma · 99.99% parse OK", tone: "dot-green", detail: "Streaming AWS CloudTrail rules with zero buffer drops." },
         { id: "agent-cef", col: 1, title: "http-cef-edge-2", meta: "degraded · 19 dropped", tone: "dot-amber", detail: "Experienced transient buffer_cap spike during PAN-OS threat burst." },
         { id: "ctrl-clusters", col: 2, title: "15m Alert Clustering", meta: "47 clusters · 8.9x compression", tone: "dot-green", detail: "Deterministic sha256(rule_id | entity_key | window_start) aggregation in PostgreSQL." },
-        { id: "ctrl-policies", col: 2, title: "Suppression Policies", meta: "2 active filters · 76 suppressed", tone: "dot-green", detail: "Native Sigma filter: rules compiled into rsigma before alerts fire." },
+        { id: "agent-policies", col: 1, title: "Suppression Policies", meta: "2 active filters · 76 suppressed", tone: "dot-green", detail: "Agents apply the Sigma filters in the rule bundle before emitting alerts." },
         { id: "flow-slack", col: 3, title: "Slack #secops-alerts", meta: "severity >= high · 200 OK", tone: "dot-green", detail: "Delivered 11 critical/high clusters (41ms avg latency)." },
-        { id: "flow-splunk", col: 3, title: "splunk-prod-hec", meta: "all new clusters · 200 OK", tone: "dot-green", detail: "Archival HEC forwarder delivering 8 new clusters (38ms avg latency)." }
+        { id: "flow-splunk", col: 3, title: "Splunk HEC", meta: "severity ≥ medium", tone: "dot-green", detail: "Forwards new clusters that meet the minimum severity." }
       ];
-      const cols = ["1. Telemetry Sources", "2. hanabi-agent (rsigma)", "3. Server Aggregation", "4. Finding Flows"];
+      const cols = ["Telemetry Sources", "hanabi-agent (rsigma)", "Server Aggregation", "Outbound Sinks"];
       const selNode = nodes.find((n) => n.id === state.selectedTopoNodeId) || nodes[3];
 
       return `
         ${renderSectionSubTabs()}
         <div class="page-header">
           <div>
-            <h1 class="page-title">Live Pipeline Topology &amp; Reduction Funnel</h1>
-            <p class="page-subtitle">End-to-end telemetry flow from ingestion sources through <code class="mono">hanabi-agent</code> pipelines to 15m clusters and outbound Finding Flows</p>
+            <h1 class="page-title">Pipeline Topology</h1>
+            <p class="page-subtitle">Example ingest sources, agent processing, clustering, and outbound delivery.</p>
           </div>
         </div>
 
@@ -3244,9 +3377,9 @@ export const hanabiTheme = createTheme({
             ${state.sources.slice().sort((a, b) => b.alert_count_24h - a.alert_count_24h).map((s) => {
               const pct = Math.max(4, Math.round((s.alert_count_24h / maxAlerts) * 100));
               return `
-                <div style="display:grid;grid-template-columns:180px 1fr 90px;gap:12px;align-items:center;">
+                <div class="source-volume-row">
                   <div class="mono" style="font-size:12px;font-weight:700;">${esc(s.schema)} <span class="dimmed">(${esc(s.format)})</span></div>
-                  <div style="height:12px;background:var(--mantine-color-subtle);border-radius:var(--mantine-radius-sm);overflow:hidden;">
+                  <div class="source-volume-bar" style="height:12px;background:var(--mantine-color-subtle);border-radius:var(--mantine-radius-sm);overflow:hidden;">
                     <div style="width:${pct}%;height:100%;display:flex;">
                       <div style="flex:${s.crit};background:#fa5252;"></div>
                       <div style="flex:${s.high};background:#FF6B00;"></div>
@@ -3298,7 +3431,7 @@ export const hanabiTheme = createTheme({
                       <div class="cluster-tags">
                         ${s.rule_ids.map((rid) => {
                           const r = state.rules.find((x) => x.id === rid);
-                          return r ? `<button type="button" class="mantine-Button-root" data-variant="default" data-size="xs" data-open-rule="${esc(r.id)}">${esc(r.title)}</button>` : "";
+                          return r?.enabled ? `<button type="button" class="mantine-Button-root" data-variant="default" data-size="xs" data-open-rule="${esc(r.id)}">${esc(r.title)}</button>` : "";
                         }).join("")}
                       </div>
                     </td>
@@ -3346,13 +3479,14 @@ export const hanabiTheme = createTheme({
                       ${kvChip("source", a.source_type)}
                       ${kvChip("cfg", cfgVer)}
                       ${kvChip("uptime", a.uptime)}
+                      ${kvChip("binary", a.binary_version)}
                     </div>
                   </div>
                   <div style="display:flex;gap:6px;align-items:center;">
                     <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;cursor:pointer;" title="Toggle bounded live sample tap">
                       <span>Sample Tap</span>
                       <span class="mantine-Switch-root">
-                        <input type="checkbox" data-toggle-tap="${esc(a.agent_id)}" ${a.sample_tap_enabled ? "checked" : ""} />
+                        <input type="checkbox" data-toggle-tap="${esc(a.agent_id)}" ${(a.overrides.sample_tap_enabled ?? state.globalConfig.sample_tap_enabled) ? "checked" : ""} ${a.status === "revoked" ? "disabled" : ""} />
                         <span class="mantine-Switch-track"></span>
                       </span>
                     </label>
@@ -3424,7 +3558,7 @@ export const hanabiTheme = createTheme({
                   <tr>
                     <td><strong style="font-size:13px;">${esc(t.name)}</strong></td>
                     <td class="mono">${t.used_count} / ${t.max_uses === null ? "∞" : t.max_uses}</td>
-                    <td>${esc(t.expires)}</td>
+                    <td>${t.expires_at ? esc(new Date(t.expires_at).toLocaleString()) : "Never"}</td>
                     <td><span class="mantine-Badge-root" data-variant="light" data-color="${t.status === "Active" ? "green" : "red"}">${esc(t.status)}</span></td>
                     <td>${t.status === "Active" ? `<button class="mantine-Button-root" data-variant="light" data-color="red" data-size="xs" data-revoke-token="${esc(t.id)}">Revoke</button>` : `<span class="dimmed">Revoked</span>`}</td>
                   </tr>
@@ -3441,45 +3575,108 @@ export const hanabiTheme = createTheme({
         ${renderSectionSubTabs()}
         <div class="page-header">
           <div>
-            <h1 class="page-title">Finding Flows &amp; Outbound Sinks</h1>
-            <p class="page-subtitle">Routes new 15-minute alert clusters (<code class="mono">is_new = true</code>) to downstream SIEM, Slack, and SOAR webhooks</p>
+            <h1 class="page-title">Outbound Sinks</h1>
+            <p class="page-subtitle">Forward each new cluster that meets a destination’s minimum severity.</p>
           </div>
+          <button class="mantine-Button-root" data-variant="accent" id="newSinkBtn">+ Add Sink</button>
         </div>
 
         <div class="mantine-Paper-root" data-mantine-component="Paper">
           <div class="table-wrap">
             <table class="mantine-Table-table">
-              <thead><tr><th>Flow Name</th><th>Type &amp; Predicate</th><th>Endpoint URL</th><th>24h Delivered</th><th>Enabled</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Destination</th><th>Type</th><th>Minimum Severity</th><th>Endpoint URL</th><th>Enabled</th><th>Actions</th></tr></thead>
               <tbody>
                 ${state.sinks.map((s) => `
                   <tr>
                     <td>
                       <div style="font-weight:600;">${esc(s.name)}</div>
-                      <div class="dimmed" style="font-size:11px;">Last test: ${esc(s.last_test)}</div>
+                      ${s.last_test ? `<div class="dimmed" style="font-size:11px;">${esc(s.last_test)}</div>` : ""}
                     </td>
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         ${kvChip("sink", s.sink_type)}
-                        ${sevBadge(s.min_severity)}
                       </div>
-                      <div class="mono dimmed" style="font-size:10.5px;margin-top:4px;">${esc(s.predicate)}</div>
                     </td>
+                    <td>${sevBadge(s.min_severity)}</td>
                     <td class="mono" style="font-size:11.5px;">${esc(s.endpoint_url)}</td>
-                    <td class="mono" style="font-weight:700;">${s.delivered_24h} (${s.latency_ms}ms)</td>
                     <td>
                       <label class="mantine-Switch-root">
-                        <input type="checkbox" data-toggle-sink="${esc(s.id)}" ${s.enabled ? "checked" : ""} />
+                        <input type="checkbox" data-toggle-sink="${esc(s.id)}" aria-label="Enable ${esc(s.name)}" ${s.enabled ? "checked" : ""} />
                         <span class="mantine-Switch-track"></span>
                       </label>
                     </td>
-                    <td><button class="mantine-Button-root" data-variant="default" data-size="xs" data-test-sink="${esc(s.id)}">Test Flow</button></td>
+                    <td><div class="cluster-tags">
+                      <button class="mantine-Button-root" data-variant="default" data-size="xs" data-edit-sink="${esc(s.id)}">Edit</button>
+                      <button class="mantine-Button-root" data-variant="default" data-size="xs" data-test-sink="${esc(s.id)}">Preview Test</button>
+                    </div></td>
                   </tr>
-                `).join("")}
+                `).join("") || `<tr><td colspan="6" class="dimmed">No destinations configured.</td></tr>`}
               </tbody>
             </table>
           </div>
         </div>
       `;
+    }
+
+    function openSinkEditor(sink) {
+      openModal(sink ? "Edit Outbound Sink" : "Add Outbound Sink", `
+        <form id="sinkForm" class="field-group" style="gap:10px;">
+          <label class="field-label" for="sinkName">Name</label>
+          <input class="mantine-Input-input" id="sinkName" value="${esc(sink?.name ?? "")}" required />
+          <label class="field-label" for="sinkType">Type</label>
+          <select class="mantine-Select-input" id="sinkType">
+            <option value="webhook">Webhook</option><option value="splunk_hec" ${sink?.sink_type === "splunk_hec" ? "selected" : ""}>Splunk HEC</option>
+          </select>
+          <label class="field-label" for="sinkEndpoint">Endpoint URL</label>
+          <input class="mantine-Input-input" type="url" pattern="https?://.+" id="sinkEndpoint" value="${esc(sink?.endpoint_url ?? "")}" required />
+          <label class="field-label" for="sinkSeverity">Minimum Severity</label>
+          <select class="mantine-Select-input" id="sinkSeverity">
+            ${["informational", "low", "medium", "high", "critical"].map((severity) => `<option ${severity === (sink?.min_severity ?? "medium") ? "selected" : ""}>${severity}</option>`).join("")}
+          </select>
+          <label><input type="checkbox" id="sinkAuth" ${sink?.has_auth_header ? "checked" : ""} /> Authorization header configured</label>
+          <label><input type="checkbox" id="sinkEnabled" ${sink?.enabled !== false ? "checked" : ""} /> Enabled</label>
+          <button type="submit" class="mantine-Button-root" data-variant="filled">Save in Preview</button>
+        </form>
+      `);
+      $("sinkForm").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const name = $("sinkName").value.trim();
+        if (!name) {
+          showToast("Enter a destination name.", "error");
+          return;
+        }
+        const next = { name, sink_type: $("sinkType").value, endpoint_url: $("sinkEndpoint").value,
+          min_severity: $("sinkSeverity").value, enabled: $("sinkEnabled").checked, has_auth_header: $("sinkAuth").checked };
+        if (sink) Object.assign(sink, next, { test: null, last_test: null });
+        else state.sinks.push({ id: previewUuid(), ...next });
+        closeModal();
+        updateChromeBadges();
+        renderView();
+      });
+    }
+
+    function settingLabel(field, value) {
+      return field.boolean ? (value ? "Enabled" : "Disabled") : value;
+    }
+
+    function renderSettingInput(field, value, scope, disabled = false) {
+      const attributes = `id="${scope}-${field.key}" ${disabled ? "disabled" : ""}`;
+      if (field.boolean) return `<select class="mantine-Select-input" ${attributes}>
+        <option value="true" ${value ? "selected" : ""}>Enabled</option>
+        <option value="false" ${value ? "" : "selected"}>Disabled</option>
+      </select>`;
+      return `<input class="mantine-Input-input mono" type="number" ${attributes} value="${value}" min="${field.min}" max="${field.max}" step="1" required />`;
+    }
+
+    function readSettings(scope) {
+      const config = {};
+      for (const field of AGENT_SETTINGS) {
+        const input = $(`${scope}-${field.key}`);
+        if (input.disabled) continue;
+        if (!input.reportValidity()) return null;
+        config[field.key] = field.boolean ? input.value === "true" : input.valueAsNumber;
+      }
+      return config;
     }
 
     function renderSettingsView() {
@@ -3501,47 +3698,17 @@ export const hanabiTheme = createTheme({
             </div>
             <div style="padding:18px;display:flex;flex-direction:column;gap:16px;">
               <div class="settings-grid">
-                <div class="field-group">
-                  <label class="field-label">sync_interval_secs <span class="field-hint">5–3600</span></label>
-                  <input class="mantine-Input-input mono" id="cfgSync" type="number" min="5" max="3600" value="${cfg.sync_interval_secs}" />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">heartbeat_interval_secs <span class="field-hint">5–300</span></label>
-                  <input class="mantine-Input-input mono" id="cfgHb" type="number" min="5" max="300" value="${cfg.heartbeat_interval_secs}" />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">batch_size <span class="field-hint">1–5000</span></label>
-                  <input class="mantine-Input-input mono" id="cfgBatch" type="number" min="1" max="5000" value="${cfg.batch_size}" />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">flush_interval_ms <span class="field-hint">100–60000</span></label>
-                  <input class="mantine-Input-input mono" id="cfgFlush" type="number" min="100" max="60000" value="${cfg.flush_interval_ms}" />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">buffer_cap <span class="field-hint">100–500000</span></label>
-                  <input class="mantine-Input-input mono" id="cfgBuffer" type="number" min="100" max="500000" value="${cfg.buffer_cap}" />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">sample_tap_cap_per_schema <span class="field-hint">1–100</span></label>
-                  <input class="mantine-Input-input mono" id="cfgTapCap" type="number" min="1" max="100" value="${cfg.sample_tap_cap_per_schema}" />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">enable_correlation <span class="field-hint">per-shard rsigma</span></label>
-                  <div style="display:flex;align-items:center;gap:10px;height:34px;">
-                    <label class="mantine-Switch-root"><input type="checkbox" id="cfgCorr" ${cfg.enable_correlation ? "checked" : ""} /><span class="mantine-Switch-track"></span></label>
-                    <span class="dimmed">${cfg.enable_correlation ? "Enabled" : "Disabled"}</span>
+                ${AGENT_SETTINGS.map((field) => `
+                  <div class="field-group">
+                    <label class="field-label" for="global-${field.key}">
+                      ${field.key} <span class="field-hint">${field.hint ?? `${field.min}–${field.max}`}</span>
+                    </label>
+                    ${renderSettingInput(field, cfg[field.key], "global")}
                   </div>
-                </div>
-                <div class="field-group">
-                  <label class="field-label">sample_tap_enabled <span class="field-hint">bounded ring buffer</span></label>
-                  <div style="display:flex;align-items:center;gap:10px;height:34px;">
-                    <label class="mantine-Switch-root"><input type="checkbox" id="cfgTapEnabled" ${cfg.sample_tap_enabled ? "checked" : ""} /><span class="mantine-Switch-track"></span></label>
-                    <span class="dimmed">${cfg.sample_tap_enabled ? "Active" : "Disabled"}</span>
-                  </div>
-                </div>
+                `).join("")}
               </div>
               <div style="display:flex;justify-content:flex-end;">
-                <button class="mantine-Button-root" data-variant="filled" id="saveGlobalCfgBtn">Save &amp; Broadcast to Fleet</button>
+                <button class="mantine-Button-root" data-variant="filled" id="saveGlobalCfgBtn">Save Global Defaults</button>
               </div>
             </div>
           </div>
@@ -3549,7 +3716,7 @@ export const hanabiTheme = createTheme({
           <div class="mantine-Paper-root" data-mantine-component="Paper">
             <div class="paper-header">
               <h2 class="paper-title">Ed25519 Server Identity</h2>
-              <span class="mantine-Badge-root" data-variant="light" data-color="green">Pinned</span>
+              <span class="mantine-Badge-root" data-variant="light" data-color="gray">Sample identity</span>
             </div>
             <div style="padding:18px;display:flex;flex-direction:column;gap:12px;">
               <div>
@@ -3589,16 +3756,27 @@ export const hanabiTheme = createTheme({
     // =========================================================================
     // Drawers & Modals
     // =========================================================================
+    let drawerTrigger;
+    let modalTrigger;
+
     function openDrawer() {
+      if (!$('drawerPanel').classList.contains('open')) drawerTrigger = document.activeElement;
       $("drawerBackdrop").classList.add("open");
       $("drawerPanel").classList.add("open");
       $("drawerPanel").setAttribute("aria-hidden", "false");
+      $("drawerPanel").inert = false;
+      $("closeDrawerBtn").focus();
+      $("appShell").inert = true;
     }
 
     function closeDrawer() {
+      if (!$('drawerPanel').classList.contains('open')) return;
+      $("drawerPanel").inert = true;
       $("drawerBackdrop").classList.remove("open");
       $("drawerPanel").classList.remove("open");
       $("drawerPanel").setAttribute("aria-hidden", "true");
+      $("appShell").inert = $("modalWrap").classList.contains("open");
+      (drawerTrigger?.isConnected ? drawerTrigger : $("mobileNav").offsetWidth ? $("mobileNav") : $("topFleetPill")).focus();
     }
 
     function buildFilterYamlForCluster(c) {
@@ -3824,43 +4002,29 @@ export const hanabiTheme = createTheme({
       `;
 
       $("drawerFooter").innerHTML = `
-        <button class="mantine-Button-root" data-variant="default" data-size="xs" id="closeTechDrawerBtn">Close</button>
+        <button class="mantine-Button-root" data-variant="default" data-size="xs" id="viewTechniqueRulesBtn">View Mapped Rules</button>
         <button class="mantine-Button-root" data-variant="accent" data-size="xs" id="createRuleForTechBtn">+ Create Rule for ${esc(tech.id)}</button>
       `;
 
-      $("closeTechDrawerBtn").addEventListener("click", closeDrawer);
+      $("viewTechniqueRulesBtn").addEventListener("click", () => {
+        state.ruleTechnique = tech;
+        state.ruleSearch = "";
+        state.rulePackFilter = "all";
+        if (mappedRules.length) state.selectedRuleId = mappedRules[0].id;
+        state.dryRunResults = null;
+        closeDrawer();
+        navigate("rules");
+      });
       $("drawerBody").querySelectorAll("[data-drawer-open-rule]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          state.selectedRuleId = btn.dataset.drawerOpenRule;
           closeDrawer();
-          navigate("rules");
+          openRule(btn.dataset.drawerOpenRule);
         });
       });
 
       $("createRuleForTechBtn").addEventListener("click", () => {
-        const newId = `r-${Date.now().toString().slice(-4)}`;
-        const expSchema = tech.expected[0] || "aws_cloudtrail";
-        const product = expSchema.includes("windows") ? "windows" : expSchema.includes("aws") ? "aws" : "linux";
-        const newYaml = `title: Detect ${tech.name} (${tech.id})\nid: 6d9b3b28-1f4e-4b92-8e71-${Date.now().toString().slice(-12).padStart(12, "0")}\nstatus: experimental\ndescription: Custom rule authored from ATT&CK Coverage Matrix for ${tech.id}.\nlogsource:\n  product: ${product}\ndetection:\n  selection:\n    eventName|contains: 'List'\n  condition: selection\nlevel: medium\ntags:\n  - attack.${tacticName.toLowerCase().replace(/[^a-z]+/g, "_")}\n  - attack.${tech.id.toLowerCase()}`;
-        state.rules.unshift({
-          id: newId,
-          sigma_id: `custom-${newId}`,
-          title: `Detect ${tech.name} (${tech.id})`,
-          pack: "custom",
-          kind: "detection",
-          level: "medium",
-          enabled: true,
-          logsource: `${product} / custom`,
-          tags: [`attack.${tech.id.toLowerCase()}`],
-          version: 1,
-          yaml: newYaml
-        });
-        tech.ruleIds.push(newId);
-        state.selectedRuleId = newId;
         closeDrawer();
-        updateChromeBadges();
-        navigate("rules");
-        showToast(`Created draft rule for ${tech.id} in Workbench`, "success");
+        createRuleDraft(tech, tacticName);
       });
 
       openDrawer();
@@ -3874,86 +4038,91 @@ export const hanabiTheme = createTheme({
       $("drawerTitle").innerHTML = `Override Config · <span class="mono">${esc(agent.agent_id)}</span>`;
       $("drawerSubtitle").textContent = "Toggle fields between Inherit Global and a custom per-agent override";
 
-      const fields = [
-        { key: "sync_interval_secs", label: "sync_interval_secs", min: 5, max: 3600 },
-        { key: "heartbeat_interval_secs", label: "heartbeat_interval_secs", min: 5, max: 300 },
-        { key: "batch_size", label: "batch_size", min: 1, max: 5000 },
-        { key: "flush_interval_ms", label: "flush_interval_ms", min: 100, max: 60000 },
-        { key: "buffer_cap", label: "buffer_cap", min: 100, max: 500000 },
-        { key: "sample_tap_cap_per_schema", label: "sample_tap_cap_per_schema", min: 1, max: 100 }
-      ];
-
-      $("drawerBody").innerHTML = fields.map((f) => {
-        const isSet = agent.overrides[f.key] !== undefined;
-        const val = isSet ? agent.overrides[f.key] : g[f.key];
+      $("drawerBody").innerHTML = AGENT_SETTINGS.map((field) => {
+        const key = field.key;
+        const isSet = Object.hasOwn(agent.overrides, key);
+        const value = agent.overrides[key] ?? g[key];
         return `
           <div class="mantine-Paper-root" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong class="mono" style="font-size:12.5px;">${f.label}</strong>
-              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                <input type="checkbox" data-ovr-toggle="${f.key}" ${isSet ? "checked" : ""} />
-                Custom override (global: ${g[f.key]})
-              </label>
-            </div>
-            <input class="mantine-Input-input mono" type="number" min="${f.min}" max="${f.max}" data-ovr-val="${f.key}" value="${val}" ${isSet ? "" : "disabled"} />
+            <label for="override-${key}" class="mono" style="font-size:12.5px;font-weight:700;">${key}</label>
+            <select class="mantine-Select-input" data-override-mode="${key}" aria-label="Mode for ${key}">
+              <option value="inherit">Inherit Global (${settingLabel(field, g[key])})</option>
+              <option value="custom" ${isSet ? "selected" : ""}>Custom Override</option>
+            </select>
+            ${renderSettingInput(field, value, "override", !isSet)}
           </div>
         `;
       }).join("");
 
-      $("drawerBody").querySelectorAll("[data-ovr-toggle]").forEach((cb) => {
-        cb.addEventListener("change", () => {
-          const inp = $("drawerBody").querySelector(`[data-ovr-val="${cb.dataset.ovrToggle}"]`);
-          inp.disabled = !cb.checked;
+      $("drawerBody").querySelectorAll("[data-override-mode]").forEach((mode) => {
+        mode.addEventListener("change", () => {
+          $(`override-${mode.dataset.overrideMode}`).disabled = mode.value === "inherit";
         });
       });
 
       $("drawerFooter").innerHTML = `
         <button class="mantine-Button-root" data-variant="default" data-size="xs" id="cancelOvrBtn">Cancel</button>
-        <button class="mantine-Button-root" data-variant="filled" data-size="xs" id="saveOvrBtn">Apply Live Override</button>
+        <button class="mantine-Button-root" data-variant="filled" data-size="xs" id="saveOvrBtn">Save Overrides</button>
       `;
 
       $("cancelOvrBtn").addEventListener("click", closeDrawer);
       $("saveOvrBtn").addEventListener("click", () => {
-        const nextOvr = {};
-        fields.forEach((f) => {
-          const cb = $("drawerBody").querySelector(`[data-ovr-toggle="${f.key}"]`);
-          const inp = $("drawerBody").querySelector(`[data-ovr-val="${f.key}"]`);
-          if (cb.checked) nextOvr[f.key] = Number(inp.value);
-        });
-        agent.overrides = nextOvr;
+        const overrides = readSettings("override");
+        if (!overrides) return;
+        if (AGENT_SETTINGS.every(({ key }) => overrides[key] === agent.overrides[key])) {
+          closeDrawer();
+          return;
+        }
+        agent.overrides = overrides;
         agent.override_version += 1;
         state.activityStream.unshift({
           time: "just now",
           actor: "Alice Lin",
           dot: "blue",
-          text: `Pushed config g${state.globalConfigVersion}-o${agent.override_version} to ${agent.agent_id}`
+          text: `Updated preview overrides for ${agent.agent_id}`
         });
         closeDrawer();
         renderView();
-        showToast(`Config override pushed to ${agent.agent_id}`, "success");
+        showToast(`Saved overrides for ${agent.agent_id} in preview`, "success");
       });
 
       openDrawer();
     }
 
     function openModal(title, html) {
+      if (!$("modalWrap").classList.contains("open")) modalTrigger = document.activeElement;
       $("modalTitle").innerHTML = title;
       $("modalBody").innerHTML = html;
       $("modalBackdrop").classList.add("open");
       $("modalWrap").classList.add("open");
       $("modalWrap").setAttribute("aria-hidden", "false");
+      $("modalWrap").inert = false;
+      $("closeModalBtn").focus();
+      $("appShell").inert = true;
+      $("drawerPanel").inert = true;
     }
 
     function closeModal() {
+      if (!$("modalWrap").classList.contains("open")) return;
+      $("modalWrap").inert = true;
       $("modalBackdrop").classList.remove("open");
       $("modalWrap").classList.remove("open");
       $("modalWrap").setAttribute("aria-hidden", "true");
+      const drawerOpen = $("drawerPanel").classList.contains("open");
+      $("drawerPanel").inert = !drawerOpen;
+      $("appShell").inert = drawerOpen;
+      if (modalTrigger?.isConnected) modalTrigger.focus();
     }
 
     function openMantineSpecModal() {
       openModal("Mantine v8 Design System & Component Blueprint", `
         <div class="dimmed" style="font-size:12.5px;">
-          This prototype uses authentic <strong>Mantine v8</strong> tokens, <code class="mono">@mantine/charts</code> visual anatomy, and AxoConsole-inspired layout ready for <code class="mono">web/src/</code>.
+          The standalone prototype uses sample data and keeps edits in this browser tab. The component mapping targets the planned Mantine dashboard.
+        </div>
+        <div>
+          <h2 class="paper-title">Workbench against a local server</h2>
+          <p>Start <code>hanabi-server</code> with <code>--web-dist-dir design</code> and open <code>/index.html?workbench=server</code> on that server. Lint and Evaluate submit your current YAML and sample lines to <code>rsigma</code>. The rule editor continues to save its drafts locally for the session.</p>
+          <p>Correlation documents in the YAML can trigger sequence evaluation. Applying server policies uses the enabled filters from the server database.</p>
         </div>
         <div>
           <div class="field-label" style="margin-bottom:6px;">
@@ -3984,74 +4153,131 @@ export const hanabiTheme = createTheme({
     }
 
     function openEnrollModal() {
-      let source = "kinesis";
-      let token = "hanabi_enroll_live_ecs_prod_91a8f2";
-      function buildSnippet() {
-        const sourceFlags = source === "kinesis"
-          ? `  -e HANABI_SOURCE=kinesis \\\n  -e HANABI_KINESIS_STREAM=elastic-beats-prod \\\n  -e HANABI_AWS_REGION=us-east-1 \\`
-          : source === "http"
-            ? `  -e HANABI_SOURCE=http \\\n  -e HANABI_LISTEN=0.0.0.0:9090 \\\n  -p 9090:9090 \\`
-            : `  -e HANABI_SOURCE=file \\\n  -v /var/log:/logs:ro \\`;
-        return `docker run -d --name hanabi-${source}-agent \\\n  -e HANABI_SERVER_URL=${SERVER_IDENTITY.server_url} \\\n  -e HANABI_ENROLLMENT_TOKEN=${token} \\\n  -e HANABI_SERVER_PUBKEY=${SERVER_IDENTITY.server_pubkey} \\\n  -e HANABI_AGENT_ID=${source}-edge-01 \\\n${sourceFlags}\n  ghcr.io/hanabi-sec/hanabi-agent:0.1.0`;
-      }
+      const sourceVars = {
+        kinesis: { HANABI_KINESIS_STREAM: "logs-stream", AWS_REGION: "us-east-1", HANABI_CHECKPOINT_FILE: "/var/lib/hanabi/checkpoints.json" },
+        http: { HANABI_LISTEN: "0.0.0.0:9090" },
+        file: { HANABI_FILE_PATH: "/logs/input.ndjson", HANABI_FILE_FOLLOW: "true" },
+        stdin: {}
+      };
+      const shellLines = (lines) => lines.join(" \\\n");
+      const buildSnippet = () => {
+        const source = $("enrollSource").value;
+        const format = $("enrollFormat").value;
+        const env = { HANABI_SOURCE: source, HANABI_AGENT_ID: `${source}-edge-01`, ...sourceVars[source] };
+        const bootstrap = ["HANABI_SERVER_URL", "HANABI_ENROLLMENT_TOKEN", "HANABI_SERVER_PUBKEY"];
+        if (format === "cli") {
+          if (env.HANABI_FILE_PATH) env.HANABI_FILE_PATH = "./input.ndjson";
+          if (env.HANABI_CHECKPOINT_FILE) env.HANABI_CHECKPOINT_FILE = "./hanabi-state/checkpoints.json";
+          env.HANABI_STATE_FILE = "./hanabi-state/agent-creds.json";
+          return "mkdir -p ./hanabi-state\n" + shellLines([
+            ...Object.entries(env).map(([key, value]) => `${key}=${value}`),
+            `  hanabi-agent${source === "stdin" ? " < ./input.ndjson" : ""}`
+          ]);
+        }
+        const volumes = ["hanabi_agent_state:/var/lib/hanabi", ...(source === "file" ? ["./input.ndjson:/logs/input.ndjson:ro"] : [])];
+        if (format === "compose") {
+          return [
+            "services:", "  hanabi-agent:", "    image: hanabi-agent",
+            ...(source === "stdin" ? ["    stdin_open: true"] : []),
+            ...(source === "http" ? ['    ports: ["9090:9090"]'] : []),
+            "    environment:",
+            ...bootstrap.map((key) => `      ${key}: "\${${key}}"`),
+            ...Object.entries(env).map(([key, value]) => `      ${key}: ${JSON.stringify(value)}`),
+            "    volumes:", ...volumes.map((volume) => `      - ${JSON.stringify(volume)}`),
+            "volumes:", "  hanabi_agent_state:"
+          ].join("\n");
+        }
+        return shellLines([
+          `docker run --name hanabi-${source}-agent ${source === "stdin" ? "-i" : "-d"}`,
+          ...bootstrap.map((key) => `  -e ${key}`),
+          ...Object.entries(env).map(([key, value]) => `  -e ${key}=${value}`),
+          ...volumes.map((volume) => `  -v "${volume}"`),
+          ...(source === "http" ? ["  -p 9090:9090"] : []),
+          `  hanabi-agent${source === "stdin" ? " < ./input.ndjson" : ""}`
+        ]);
+      };
 
-      openModal("Enroll New hanabi-agent", `
-        <div class="field-group">
-          <label class="field-label">Ingestion Source</label>
-          <div class="mantine-SegmentedControl-root" id="enrollSrcGroup">
-            <button class="mantine-SegmentedControl-control" data-active="true" data-src="kinesis">AWS Kinesis</button>
-            <button class="mantine-SegmentedControl-control" data-active="false" data-src="http">HTTP / OTLP</button>
-            <button class="mantine-SegmentedControl-control" data-active="false" data-src="file">File Tail</button>
+      openModal("Enroll Agent", `
+        <form id="enrollTokenForm" class="field-group" style="gap:12px;">
+          <label for="newTokenNameInput" class="field-label">Token name</label>
+          <input class="mantine-Input-input" id="newTokenNameInput" placeholder="e.g. edge collectors" required />
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label" for="tokenMaxUses">Maximum uses <span class="field-hint">Optional</span></label>
+              <input class="mantine-Input-input" id="tokenMaxUses" type="number" min="1" max="2147483647" step="1" placeholder="Unlimited" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="tokenExpiry">Expires in hours <span class="field-hint">Optional</span></label>
+              <input class="mantine-Input-input" id="tokenExpiry" type="number" min="1" step="1" placeholder="No expiry" />
+            </div>
+          </div>
+          <button type="submit" class="mantine-Button-root" data-variant="default">Preview Token Creation</button>
+          <div id="mintedToken" class="hidden" role="status"></div>
+        </form>
+        <div class="settings-grid">
+          <div class="field-group">
+            <label class="field-label" for="enrollSource">Ingestion Source</label>
+            <select class="mantine-Select-input" id="enrollSource">
+              <option value="http">HTTP / OTLP</option><option value="kinesis">AWS Kinesis</option>
+              <option value="file">File Tail</option><option value="stdin">Stdin Replay</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="enrollFormat">Install Template</label>
+            <select class="mantine-Select-input" id="enrollFormat">
+              <option value="docker">Docker Run</option><option value="compose">Docker Compose</option><option value="cli">CLI</option>
+            </select>
           </div>
         </div>
         <div class="field-group">
-          <label class="field-label">Mint One-Click Token Label</label>
-          <div style="display:flex;gap:8px;">
-            <input class="mantine-Input-input" id="newTokenNameInput" placeholder="e.g., prod-eu-kinesis" style="flex:1;" />
-            <button class="mantine-Button-root" data-variant="default" id="mintTokenInlineBtn">Mint Token</button>
-          </div>
-        </div>
-        <div class="field-group">
-          <label class="field-label">Ready-to-Run Container Snippet <span class="field-hint">Pinned Ed25519 Server Pubkey</span></label>
-          <pre class="mantine-Code-root" id="enrollSnippetBox" style="margin:0;white-space:pre-wrap;word-break:break-all;">${esc(buildSnippet())}</pre>
-        </div>
-        <div style="display:flex;justify-content:flex-end;">
-          <button class="mantine-Button-root" data-variant="filled" id="copyEnrollSnippetBtn">Copy docker run Command</button>
+          <p class="dimmed" style="margin:0;">Set <code>HANABI_SERVER_URL</code>, <code>HANABI_ENROLLMENT_TOKEN</code>, and <code>HANABI_SERVER_PUBKEY</code> from your control plane before running this template.</p>
+          <pre class="mantine-Code-root" id="enrollSnippetBox" style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere;"></pre>
+          <button class="mantine-Button-root" data-variant="filled" id="copyEnrollSnippetBtn">Copy Template</button>
         </div>
       `);
 
-      $("enrollSrcGroup").querySelectorAll("[data-src]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          $("enrollSrcGroup").querySelectorAll("[data-src]").forEach((b) => b.setAttribute("data-active", "false"));
-          btn.setAttribute("data-active", "true");
-          source = btn.dataset.src;
-          $("enrollSnippetBox").textContent = buildSnippet();
+      const refreshSnippet = () => { $("enrollSnippetBox").textContent = buildSnippet(); };
+      refreshSnippet();
+      $("enrollSource").addEventListener("change", refreshSnippet);
+      $("enrollFormat").addEventListener("change", refreshSnippet);
+      $("enrollTokenForm").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const name = $("newTokenNameInput").value.trim();
+        if (!name) {
+          showToast("Enter a token name.", "error");
+          return;
+        }
+        const id = previewUuid();
+        const hours = $("tokenExpiry").valueAsNumber;
+        const expiry = hours ? new Date(Date.now() + hours * 3600000) : null;
+        if (expiry && Number.isNaN(expiry.getTime())) {
+          showToast("Enter an expiry within the supported date range.", "error");
+          return;
+        }
+        state.tokens.unshift({
+          id, name, used_count: 0, max_uses: $("tokenMaxUses").valueAsNumber || null,
+          expires_at: expiry?.toISOString() ?? null,
+          status: "Active"
         });
-      });
-
-      $("mintTokenInlineBtn").addEventListener("click", () => {
-        const name = $("newTokenNameInput").value.trim() || `fleet-${Date.now().toString().slice(-4)}`;
-        state.tokens.unshift({ id: `tok-${Date.now()}`, name, max_uses: null, used_count: 0, expires: "Never", status: "Active" });
-        token = `hanabi_enroll_${name.replace(/[^a-z0-9]/gi, "_")}_7f2a`;
-        $("enrollSnippetBox").textContent = buildSnippet();
+        $("mintedToken").classList.remove("hidden");
+        $("mintedToken").textContent = `Sample token shown once: hanabi_enroll_preview_${id}`;
+        event.currentTarget.reset();
         updateChromeBadges();
         if (state.activeView === "tokens") renderView();
-        showToast(`Minted enrollment token "${name}"`, "success");
       });
 
-      $("copyEnrollSnippetBtn").addEventListener("click", () => copyText($("enrollSnippetBox").textContent, "Copied docker run snippet"));
+      $("copyEnrollSnippetBtn").addEventListener("click", () => copyText($("enrollSnippetBox").textContent, "Copied install template"));
     }
 
     function openCommandPalette() {
       const items = [
         ...state.clusters.map((c) => ({ type: "Cluster", label: `#${c.id} ${c.rule_title} (${c.entity_key})`, action: () => { closeModal(); openClusterDrawer(c.id); } })),
-        ...state.rules.map((r) => ({ type: "Rule", label: r.title, action: () => { state.selectedRuleId = r.id; closeModal(); navigate("rules"); } })),
+        ...state.rules.map((r) => ({ type: "Rule", label: r.title, action: () => { closeModal(); openRule(r.id); } })),
         ...state.policies.map((p) => ({ type: "Policy", label: p.title, action: () => { state.selectedPolicyId = p.id; closeModal(); navigate("policies"); } })),
         ...state.sources.map((s) => ({ type: "Source", label: `${s.schema} (${s.live_eps} EPS · ${s.parse_health}% OK)`, action: () => { closeModal(); navigate("sources"); } })),
         ...state.agents.map((a) => ({ type: "Agent", label: `${a.agent_id} (${a.status})`, action: () => { closeModal(); navigate("fleet"); } })),
-        { type: "View", label: "ATT&CK Coverage Matrix", action: () => { closeModal(); navigate("matrix"); } },
-        { type: "View", label: "Pipelines & Schema Aliases", action: () => { closeModal(); navigate("pipelines"); } },
-        { type: "View", label: "Interactive Pipeline Topology", action: () => { closeModal(); navigate("topology"); } },
+        ...Array.from($("mobileNav").options).filter((option) => option.value !== "spec")
+          .map((option) => ({ type: "View", label: option.text, action: () => { closeModal(); navigate(option.value); } })),
         { type: "Spec", label: "Mantine v8 Theme & Component Spec", action: () => { closeModal(); openMantineSpecModal(); } }
       ];
 
@@ -4077,7 +4303,7 @@ export const hanabiTheme = createTheme({
 
       renderCmdList("");
       $("cmdSearchInput").addEventListener("input", (e) => renderCmdList(e.target.value));
-      setTimeout(() => $("cmdSearchInput").focus(), 30);
+      $("cmdSearchInput").focus();
     }
 
     function addSearchTokenAndNavigate(token) {
@@ -4102,7 +4328,7 @@ export const hanabiTheme = createTheme({
       });
       updateChromeBadges();
       renderView();
-      showToast(`SSE alert_cluster pushed for #${target.id}`, "info");
+      showToast(`Simulated alert added to #${target.id}`, "info");
     }
 
     // =========================================================================
@@ -4152,10 +4378,7 @@ export const hanabiTheme = createTheme({
 
       const newRuleBtn = $("newRuleQuickBtn");
       if (newRuleBtn) {
-        newRuleBtn.addEventListener("click", () => {
-          navigate("rules");
-          showToast("Edit Sigma YAML or load a Live Sample Tap in the Rule Workbench", "info");
-        });
+        newRuleBtn.addEventListener("click", () => createRuleDraft());
       }
 
       document.querySelectorAll("[data-sev-filter]").forEach((btn) => {
@@ -4205,8 +4428,22 @@ export const hanabiTheme = createTheme({
       document.querySelectorAll("[data-select-rule]").forEach((row) => {
         row.addEventListener("click", () => {
           state.selectedRuleId = row.dataset.selectRule;
+          state.dryRunResults = null;
           renderView();
         });
+      });
+
+      $("ruleSearchInput")?.addEventListener("input", (event) => {
+        const input = event.currentTarget;
+        const cursor = input.selectionStart;
+        state.ruleSearch = input.value;
+        renderView();
+        $("ruleSearchInput").focus();
+        $("ruleSearchInput").setSelectionRange(cursor, cursor);
+      });
+      $("clearRuleTechniqueBtn")?.addEventListener("click", () => {
+        state.ruleTechnique = null;
+        renderView();
       });
 
       document.querySelectorAll("[data-toggle-rule]").forEach((cb) => {
@@ -4227,137 +4464,150 @@ export const hanabiTheme = createTheme({
         });
       });
 
-      const lintBtn = $("lintRuleBtn");
-      if (lintBtn) {
-        lintBtn.addEventListener("click", () => {
-          const yaml = $("ruleYamlEditor").value;
-          const ok = yaml.includes("title:") && (yaml.includes("detection:") || yaml.includes("correlation:") || yaml.includes("filter:")) && yaml.includes("condition:");
+      const ruleEditor = $("ruleYamlEditor");
+      if (ruleEditor) {
+        const rule = currentRule();
+        let lintTimer;
+        let lintRevision = 0;
+        const lint = async () => {
+          const yaml = ruleEditor.value;
+          const revision = ++lintRevision;
           const pill = $("lintStatusPill");
-          pill.setAttribute("data-color", ok ? "green" : "red");
-          pill.textContent = ok ? "Valid Sigma · 0 errors" : "Lint Error · missing required key";
-          showToast(ok ? "rsigma-parser: valid Sigma YAML" : "rsigma-parser: missing title/detection/condition", ok ? "success" : "error");
-        });
-      }
+          const diagnostics = $("lintDiagnostics");
+          pill.textContent = "Checking YAML…";
+          pill.dataset.color = "gray";
+          diagnostics.classList.add("hidden");
+          try {
+            const response = await postWorkbench("rules/lint", { yaml_content: yaml });
+            if (!ruleEditor.isConnected || revision !== lintRevision || ruleEditor.value !== yaml) return false;
+            pill.textContent = response.valid ? "Valid Sigma" : "Invalid Sigma";
+            pill.dataset.color = response.valid ? "green" : "red";
+            diagnostics.innerHTML = renderDiagnostics(response.diagnostics);
+            diagnostics.classList.toggle("hidden", !response.diagnostics.length);
+            return response.valid;
+          } catch (error) {
+            if (ruleEditor.isConnected && revision === lintRevision && ruleEditor.value === yaml) {
+              pill.textContent = "Lint unavailable";
+              diagnostics.innerHTML = `<li>${esc(error.message)}</li>`;
+              diagnostics.classList.remove("hidden");
+            }
+            return false;
+          }
+        };
 
-      const saveRuleBtn = $("saveRuleYamlBtn");
-      if (saveRuleBtn) {
-        saveRuleBtn.addEventListener("click", () => {
-          const rule = state.rules.find((r) => r.id === state.selectedRuleId);
-          if (!rule) return;
-          rule.yaml = $("ruleYamlEditor").value;
+        ruleEditor.addEventListener("input", () => {
+          state.ruleDrafts.set(rule.id, ruleEditor.value);
+          clearDryRunResults();
+          clearTimeout(lintTimer);
+          lintRevision += 1;
+          if (SERVER_WORKBENCH) lintTimer = setTimeout(lint, 400);
+        });
+        $("lintRuleBtn")?.addEventListener("click", () => {
+          clearTimeout(lintTimer);
+          lint();
+        });
+        $("saveRuleYamlBtn").addEventListener("click", async (event) => {
+          if (!ruleEditor.value.trim()) {
+            showToast("Enter Sigma YAML before saving.", "error");
+            return;
+          }
+          const saveButton = event.currentTarget;
+          saveButton.disabled = true;
+          clearTimeout(lintTimer);
+          if (SERVER_WORKBENCH && !await lint()) {
+            saveButton.disabled = false;
+            return;
+          }
+          rule.yaml = ruleEditor.value;
+          state.ruleDrafts.delete(rule.id);
           rule.version += 1;
-          state.activityStream.unshift({
-            time: "just now",
-            actor: "Alice Lin",
-            dot: "blue",
-            text: `Updated rule "${rule.title}" (v${rule.version}) · pushed ETag to fleet`
+          renderView();
+          showToast(`Saved preview version ${rule.version}`, "success");
+        });
+      }
+
+      $("toggleInlineTesterBtn")?.addEventListener("click", () => {
+        state.showInlineTester = !state.showInlineTester;
+        renderView();
+      });
+
+      for (const [selector, property, key] of [
+        ["[data-tester-mode]", "testerMode", "testerMode"],
+        ["[data-select-tap]", "selectedTapIndex", "selectTap"],
+        ["[data-fixture]", "dryRunFixture", "fixture"]
+      ]) {
+        document.querySelectorAll(selector).forEach((button) => button.addEventListener("click", () => {
+          state[property] = key === "selectTap" ? Number(button.dataset[key]) : button.dataset[key];
+          state.dryRunInput = null;
+          state.dryRunResults = null;
+          renderView();
+        }));
+      }
+
+      const dryInput = $("dryRunInput");
+      dryInput?.addEventListener("input", () => {
+        state.dryRunInput = dryInput.value;
+        clearDryRunResults();
+      });
+      $("dryCorrToggle")?.addEventListener("change", (event) => {
+        state.dryRunCorrelation = event.target.checked;
+        clearDryRunResults();
+      });
+      $("dryFiltersToggle")?.addEventListener("change", (event) => {
+        state.dryRunApplyFilters = event.target.checked;
+        clearDryRunResults();
+      });
+      $("previewTapResultBtn")?.addEventListener("click", () => {
+        const sample = state.liveSamples[state.selectedTapIndex];
+        state.dryRunResults = [{
+          line: sample.raw_line,
+          detected_format: sample.format,
+          detected_schema: sample.schema,
+          matched: sample.matched_rules.length > 0,
+          matched_rules: sample.matched_rules.map((title) => ({
+            rule_title: title,
+            level: state.rules.find((r) => r.title === title)?.level ?? "medium",
+            matched_fields: sample.matched_fields
+          })),
+          decoded_json: sample.decoded_json
+        }];
+        state.dryRunInput = null;
+        renderView();
+      });
+
+      $("runDryTestBtn")?.addEventListener("click", async (event) => {
+        const button = event.currentTarget;
+        const yaml = ruleEditor.value;
+        const input = dryInput.value;
+        const sampleLogs = input.split(/\r?\n/).filter((line) => line.trim());
+        if (!sampleLogs.length || !yaml.trim()) {
+          setDryRunFeedback("Enter rule YAML and at least one log line.");
+          return;
+        }
+        const correlation = state.dryRunCorrelation;
+        const filters = state.dryRunApplyFilters;
+        clearDryRunResults();
+        setDryRunFeedback("Evaluating…");
+        button.disabled = true;
+        const isCurrent = () => button.isConnected && yaml === ruleEditor.value && input === dryInput.value &&
+          correlation === state.dryRunCorrelation && filters === state.dryRunApplyFilters;
+        try {
+          const response = await postWorkbench("rules/test", {
+            yaml_content: yaml,
+            sample_logs: sampleLogs,
+            enable_correlation: correlation,
+            include_active_filters: filters,
+            use_configured_pipelines: true
           });
+          if (!isCurrent()) return;
+          state.dryRunResults = response.results;
           renderView();
-          showToast(`Saved "${rule.title}" v${rule.version}`, "success");
-        });
-      }
-
-      const toggleTesterBtn = $("toggleInlineTesterBtn");
-      if (toggleTesterBtn) {
-        toggleTesterBtn.addEventListener("click", () => {
-          state.showInlineTester = !state.showInlineTester;
-          renderView();
-        });
-      }
-
-      document.querySelectorAll("[data-tester-mode]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          state.testerMode = btn.dataset.testerMode;
-          state.dryRunResults = null;
-          renderView();
-        });
+        } catch (error) {
+          if (isCurrent()) setDryRunFeedback(error.message);
+        } finally {
+          button.disabled = false;
+        }
       });
-
-      document.querySelectorAll("[data-select-tap]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          state.selectedTapIndex = Number(btn.dataset.selectTap);
-          state.dryRunResults = null;
-          renderView();
-        });
-      });
-
-      document.querySelectorAll("[data-fixture]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          state.dryRunFixture = btn.dataset.fixture;
-          state.dryRunResults = null;
-          renderView();
-        });
-      });
-
-      const dryCorrToggle = $("dryCorrToggle");
-      if (dryCorrToggle) dryCorrToggle.addEventListener("change", (e) => { state.dryRunCorrelation = e.target.checked; });
-      const dryFiltersToggle = $("dryFiltersToggle");
-      if (dryFiltersToggle) dryFiltersToggle.addEventListener("change", (e) => { state.dryRunApplyFilters = e.target.checked; });
-
-      const runDryBtn = $("runDryTestBtn");
-      if (runDryBtn) {
-        runDryBtn.addEventListener("click", () => {
-          const lines = $("dryRunInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-          const applyFilters = state.dryRunApplyFilters;
-          const enableCorr = state.dryRunCorrelation;
-          let sshHits = 0;
-
-          state.dryRunResults = lines.map((line) => {
-            const lower = line.toLowerCase();
-            if (line.startsWith("CEF:")) {
-              const hit = lower.includes("sql injection") || lower.includes("exploit");
-              const suppressed = applyFilters && hit && line.includes("10.10.99.50") && state.policies.some((p) => p.id === "pol-2" && p.enabled);
-              return {
-                line, format: "cef", schema: "cef",
-                matched: hit && !suppressed, suppressed, is_correlation: false,
-                level: "high", ruleTitle: suppressed ? "Suppressed: CEF High Severity Intrusion Alert" : "CEF High Severity Intrusion Alert",
-                matchedFields: 'name="SQL Injection Attempt"'
-              };
-            }
-            if (line.startsWith("<")) {
-              const hitFailed = line.includes("Failed password for");
-              if (hitFailed) sshHits += 1;
-              if (enableCorr && sshHits >= 2) {
-                return {
-                  line, format: "syslog", schema: "syslog",
-                  matched: true, suppressed: false, is_correlation: true,
-                  level: "high", ruleTitle: "SSH Brute Force Correlation (event_count >= 2)",
-                  matchedFields: `group_key=[host.name=bastion-01] · aggregated_value=${sshHits} · timespan=300s`
-                };
-              }
-              return {
-                line, format: "syslog", schema: "syslog",
-                matched: hitFailed, suppressed: false, is_correlation: false,
-                level: "medium", ruleTitle: "Linux SSH Authentication Failure",
-                matchedFields: 'keywords="Failed password for"'
-              };
-            }
-            if (lower.includes("cloudtrail.amazonaws.com") || lower.includes("consolelogin")) {
-              const isRoot = line.includes("ConsoleLogin") && line.includes("Root");
-              const isStop = line.includes("StopLogging");
-              return {
-                line, format: "json", schema: "aws_cloudtrail",
-                matched: isRoot || isStop, suppressed: false, is_correlation: false,
-                level: isRoot ? "critical" : "high",
-                ruleTitle: isRoot ? "AWS Root Account Console Login" : "AWS CloudTrail Logging Stopped",
-                matchedFields: isRoot ? 'eventName="ConsoleLogin"' : 'eventName="StopLogging"'
-              };
-            }
-            const isLsass = lower.includes("procdump") || lower.includes("lsass.dmp");
-            const isPs = lower.includes(" -enc ") || lower.includes("-encodedcommand");
-            const suppressed = applyFilters && isPs && line.includes("ENG-LT019") && state.policies.some((p) => p.id === "pol-1" && p.enabled);
-            return {
-              line, format: "json", schema: "ecs_windows",
-              matched: (isLsass || isPs) && !suppressed, suppressed, is_correlation: false,
-              level: isLsass ? "critical" : "high",
-              ruleTitle: suppressed ? "Suppressed: Suspicious Encoded PowerShell Command" : isLsass ? "LSASS Memory Credential Dump Attempt" : "Suspicious Encoded PowerShell Command",
-              matchedFields: isLsass ? 'CommandLine="procdump.exe ... lsass.dmp"' : 'CommandLine="powershell.exe -NoP -enc ..."'
-            };
-          });
-          renderView();
-          showToast(`Evaluated ${lines.length} log line(s) via rsigma`, "success");
-        });
-      }
 
       document.querySelectorAll("[data-select-policy]").forEach((row) => {
         row.addEventListener("click", () => {
@@ -4420,7 +4670,7 @@ export const hanabiTheme = createTheme({
         valPipeBtn.addEventListener("click", () => {
           const yaml = $("pipelineYamlEditor").value;
           const ok = yaml.includes("name:") && yaml.includes("transformations:");
-          showToast(ok ? "rsigma_eval::parse_pipeline valid" : "Invalid pipeline YAML: missing name or transformations", ok ? "success" : "error");
+          showToast(ok ? "Draft contains name and transformations" : "Add a name and transformations to the draft", ok ? "info" : "error");
         });
       }
 
@@ -4430,7 +4680,7 @@ export const hanabiTheme = createTheme({
           const pipe = state.pipelines.find((p) => p.id === state.selectedPipelineId);
           if (!pipe || pipe.builtin) return;
           pipe.yaml = $("pipelineYamlEditor").value;
-          showToast(`Saved custom pipeline "${pipe.name}" · synced to fleet`, "success");
+          showToast(`Saved pipeline "${pipe.name}" in preview`, "success");
         });
       }
 
@@ -4507,15 +4757,20 @@ export const hanabiTheme = createTheme({
 
       document.querySelectorAll("[data-open-rule]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          state.selectedRuleId = btn.dataset.openRule;
-          navigate("rules");
+          openRule(btn.dataset.openRule);
         });
       });
 
       document.querySelectorAll("[data-tap-schema]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const idx = state.liveSamples.findIndex((s) => s.schema === btn.dataset.tapSchema);
-          state.selectedTapIndex = idx >= 0 ? idx : 0;
+          if (idx < 0) {
+            showToast(`No recorded sample for ${btn.dataset.tapSchema}`, "info");
+            return;
+          }
+          state.selectedTapIndex = idx;
+          state.dryRunInput = null;
+          state.dryRunResults = null;
           state.testerMode = "tap";
           state.showInlineTester = true;
           navigate("rules");
@@ -4530,11 +4785,10 @@ export const hanabiTheme = createTheme({
         cb.addEventListener("change", () => {
           const ag = state.agents.find((a) => a.agent_id === cb.dataset.toggleTap);
           if (!ag) return;
-          ag.sample_tap_enabled = cb.checked;
           ag.overrides.sample_tap_enabled = cb.checked;
           ag.override_version += 1;
           renderView();
-          showToast(`Live sample tap ${ag.sample_tap_enabled ? "enabled" : "disabled"} on ${ag.agent_id}`, "success");
+          showToast(`Live sample tap ${cb.checked ? "enabled" : "disabled"} on ${ag.agent_id}`, "success");
         });
       });
 
@@ -4564,6 +4818,11 @@ export const hanabiTheme = createTheme({
         });
       });
 
+      $("newSinkBtn")?.addEventListener("click", () => openSinkEditor());
+      document.querySelectorAll("[data-edit-sink]").forEach((btn) => {
+        btn.addEventListener("click", () => openSinkEditor(state.sinks.find((s) => s.id === btn.dataset.editSink)));
+      });
+
       document.querySelectorAll("[data-toggle-sink]").forEach((cb) => {
         cb.addEventListener("change", () => {
           const sink = state.sinks.find((s) => s.id === cb.dataset.toggleSink);
@@ -4578,26 +4837,22 @@ export const hanabiTheme = createTheme({
         btn.addEventListener("click", () => {
           const sink = state.sinks.find((s) => s.id === btn.dataset.testSink);
           if (!sink) return;
-          const ms = 25 + Math.floor(Math.random() * 35);
-          sink.last_test = `200 OK · ${ms}ms`;
+          if (!sink.test) {
+            showToast("Connectivity results are available for the sample destinations.", "info");
+            return;
+          }
+          sink.last_test = `Sample test · HTTP ${sink.test.status_code}${sink.test.error ? ` · ${sink.test.error}` : " · Delivered"}`;
           renderView();
-          showToast(`Test payload delivered to ${sink.name} (200 OK · ${ms}ms)`, "success");
+          showToast(sink.last_test, sink.test.success ? "success" : "error");
         });
       });
 
       const saveGlobalBtn = $("saveGlobalCfgBtn");
       if (saveGlobalBtn) {
         saveGlobalBtn.addEventListener("click", () => {
-          state.globalConfig = {
-            sync_interval_secs: Number($("cfgSync").value),
-            heartbeat_interval_secs: Number($("cfgHb").value),
-            batch_size: Number($("cfgBatch").value),
-            flush_interval_ms: Number($("cfgFlush").value),
-            buffer_cap: Number($("cfgBuffer").value),
-            sample_tap_cap_per_schema: Number($("cfgTapCap").value),
-            enable_correlation: $("cfgCorr").checked,
-            sample_tap_enabled: $("cfgTapEnabled").checked
-          };
+          const config = readSettings("global");
+          if (!config) return;
+          state.globalConfig = config;
           state.globalConfigVersion += 1;
           state.activityStream.unshift({
             time: "just now",
@@ -4618,7 +4873,19 @@ export const hanabiTheme = createTheme({
     // Global Shell Controls
     // =========================================================================
     document.querySelectorAll(".mantine-NavLink-root[data-view]").forEach((btn) => {
+      const label = btn.querySelector(".nav-label").textContent;
+      btn.setAttribute("aria-label", label);
+      $("mobileNav").add(new Option(label, btn.dataset.view));
       btn.addEventListener("click", () => navigate(btn.dataset.view));
+    });
+    $("mobileNav").add(new Option("Mantine Spec", "spec"));
+    $("mobileNav").addEventListener("change", (event) => {
+      if (event.target.value === "spec") {
+        event.target.value = state.activeView;
+        openMantineSpecModal();
+      } else {
+        navigate(event.target.value);
+      }
     });
     $("sidebarToggleBtn").addEventListener("click", () => $("appShell").classList.toggle("sidebar-collapsed"));
     $("mantineSpecBtn").addEventListener("click", openMantineSpecModal);
@@ -4639,12 +4906,24 @@ export const hanabiTheme = createTheme({
     $("modalBackdrop").addEventListener("click", closeModal);
 
     document.addEventListener("keydown", (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      const modalOpen = $("modalWrap").classList.contains("open");
+      const drawerOpen = $("drawerPanel").classList.contains("open");
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !drawerOpen) {
         e.preventDefault();
-        openCommandPalette();
+        if (!modalOpen) openCommandPalette();
       } else if (e.key === "Escape") {
-        closeDrawer();
-        closeModal();
+        if (modalOpen) closeModal();
+        else if (drawerOpen) closeDrawer();
+      } else if (e.key === "Tab" && (modalOpen || drawerOpen)) {
+        const panel = modalOpen ? $("modalWrap") : $("drawerPanel");
+        const focusable = [...panel.querySelectorAll("button, input, select, textarea, a[href], summary")]
+          .filter((element) => !element.disabled && element.getClientRects().length > 0);
+        const first = focusable[0];
+        const last = focusable.at(-1);
+        if ((e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
       }
     });
 

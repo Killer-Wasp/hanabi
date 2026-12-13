@@ -68,36 +68,24 @@ AxoConsole unifies four pipeline stages under a single control plane:
 
 ## 3. Feature Improvements Roadmap
 
-### P0 — High-Leverage `rsigma` & Detection Engineering Features
+### P0 — Implemented Backend Capabilities
 
 1. **First-Class Sigma Filter Rules & Suppression Policies ("Policies")**
-   - *Current state:* `hanabi-agent` already loads `coll.filters` into `SigmaCollection` (`crates/hanabi-agent/src/engine.rs`), while `extract_rule_metadata` (`crates/hanabi-server/src/sigma_service.rs`) only persists `rules` and `correlations`.
-   - *Improvement:*
-     - Support native Sigma `filter` documents as managed Suppression Policies in PostgreSQL (`rules` rule-kind column or dedicated `suppression_policies` table).
-     - Add a **"Create Suppression Filter"** workflow inside the Cluster Inspector Drawer when an analyst resolves a cluster as `false_positive` or `benign`, pre-generating a scoped Sigma `filter` YAML snippet from `matched_fields` and `entity_key`.
+   - PostgreSQL stores Sigma filters in `rules` using `kind=filter`. The server lists and creates policies under `/api/v1/policies` and updates them through rule CRUD.
+   - `POST /api/v1/clusters/{id}/suppression-draft` generates reviewable YAML from the cluster and its latest matched fields. The prototype shows the draft workflow in the cluster inspector.
 
 2. **Schema Drift Detection, Parser Health %, & Expanded ATT&CK Coverage States**
-   - *Current state:* `compute_attack_coverage` (`crates/hanabi-server/src/sigma_service.rs`) produces three states (`active_healthy`, `enabled_no_telemetry`, `disabled_only`) from binary schema presence.
-   - *Improvement:*
-     - Track per-schema **parse success rate** (`1 - parse_errors / events`) and **schema drift / silent-source alerts** (e.g., an active schema drops to 0 EPS or stops emitting fields required by enabled Sigma rules).
-     - Add a **`data_ready_no_rule`** ("Data Source Ready") state when live telemetry for a technique is actively streaming even though no rule is enabled yet, plus a **`partial`** state when some rules for a technique have telemetry and others do not.
-     - Add **Industry / Pack weighting presets** and **Export Report** (JSON/CSV) on `GET /api/v1/coverage`.
+   - `GET /api/v1/coverage` includes `partial` and `data_ready_no_rule` alongside the three MVP states, with parser health and drift warnings. Use `preset` for weighting and `format=csv` for CSV export. The JSON response includes both technique and schema health details.
 
 3. **Discovered Sources Inventory & "Relevant Data" Mapping**
-   - *Current state:* Agents report aggregate `format_counts` and `schema_counts`, but there is no source-centric inventory linking sources to rules and alert volume.
-   - *Improvement:*
-     - Aggregate discovered sources (`schema`, `format`, `source_type`, extracted `host`/`vendor`/`product`) into a **Sources** view showing live EPS, parser health %, clickable active Sigma rule tags running on that source, and **Top Sources by Alert Volume**.
+   - `GET /api/v1/sources` aggregates discovered telemetry with schema, format, source metadata, rates, parser health, relevant rules, and 24-hour alert volume.
 
 4. **Live Sample Tap & Correlation Dry-Run Testing**
-   - *Current state:* `test_rules_against_logs` (`crates/hanabi-server/src/sigma_service.rs`) only evaluates pasted sample strings and disables correlation (`build_hanabi_router(&combined, false)`).
-   - *Improvement:*
-     - Add an optional, bounded, on-demand sample tap buffer per schema on `hanabi-agent` so detection engineers can inspect real live `Raw Input -> Decoded/Classified JSON -> Matched Fields` directly inside the Rule Workbench.
-     - Enable testing multi-event **correlation rules** (`enable_correlation = true`) in `POST /api/v1/rules/test`.
+   - `POST /api/v1/agents/{agent_id}/sample-tap` applies a bounded per-agent capture override. `GET /api/v1/samples` can filter by schema or agent.
+   - `POST /api/v1/rules/test` evaluates inline YAML or stored rule IDs against log lines. It returns decoded JSON, per-rule matched fields, suppression state, and correlation details when applicable. The prototype’s opt-in server mode exercises lint and dry-run against the real backend.
 
 5. **Configurable `rsigma` Processing Pipelines & Field Aliases**
-   - *Current state:* `build_hanabi_router` (`crates/hanabi-common/src/decode.rs`) hardcodes three built-in pipelines (`ecs_windows`, `ecs_linux`, `sysmon`) with empty `aliases`.
-   - *Improvement:*
-     - Manage pipeline bindings, built-in presets, and custom field-mapping YAML pipelines from `hanabi-server` (delivered in the rule bundle) so teams can normalize vendor-specific or OCSF/OTel schemas into standard Sigma fields without agent code changes.
+   - `/api/v1/pipelines` serves built-in pipeline metadata, custom pipelines, bindings, and aliases. Custom YAML can be validated at `/api/v1/pipelines/validate` and routing can be updated through `PUT /api/v1/pipelines/routing`. Agents receive routing configuration in the versioned rule bundle.
 
 ### P1 — AxoRouter-Inspired Routing, Governance & Observability Features
 
@@ -119,7 +107,11 @@ AxoConsole unifies four pipeline stages under a single control plane:
 
 ## 4. Web Design & UI Upgrades (`design/index.html` -> `web/`)
 
-Targeting the Mantine v8 design prototype in `design/index.html` and the upcoming `web/` React + TypeScript + Mantine implementation:
+Open [`design/index.html`](../design/index.html) directly to review the interactive prototype with sample data. The alert stream, fleet actions, policy and pipeline edits, exports, and sink tests are browser previews. The time-series charts, topology, and funnel illustrate the proposed operational views. Policy-based routing and sink delivery rollups are roadmap items. The current sink UI follows the server's minimum-severity contract.
+
+For real rule lint and dry-run, start `hanabi-server` with `--web-dist-dir design` and open `/index.html?workbench=server` on its origin. The editor submits the current YAML to `POST /api/v1/rules/lint` and sends YAML and input lines to `POST /api/v1/rules/test`. The rest of the prototype uses its sample data, including the rule catalog and saved drafts. See the [server README](../crates/hanabi-server/README.md#http-api-endpoints) for current endpoints.
+
+The production `web/` app and its REST and SSE integration remain to be built. The planned Mantine dashboard builds on the following designs.
 
 1. **High-Signal Visual KPI Strip & Time-Series Charts (`@mantine/charts`)**
    - Replace text-only KPI cards on `Overview` and `ATT&CK Matrix` with AxoDetect's 3-card analytical header:

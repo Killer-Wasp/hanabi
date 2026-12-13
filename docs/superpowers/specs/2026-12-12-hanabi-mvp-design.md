@@ -4,6 +4,10 @@
 **Project:** Hanabi — Shift-Left Real-Time Threat Detection Workbench  
 **Scope:** Slice 1 MVP (Parallel `rsigma` Agent + Control Plane API + PostgreSQL + Dashboard UI)
 
+The [server](../../../crates/hanabi-server/README.md) and [agent](../../../crates/hanabi-agent/README.md) READMEs describe the current endpoints, flags, and crate-local Dockerfiles. The [roadmap](../../future-improvements-axoflow-benchmark.md#3-feature-improvements-roadmap) records backend features added after this MVP specification, and [`design/index.html`](../../../design/index.html) is the interactive dashboard prototype.
+
+Two server-side requirements in this specification still need enforcement. Dashboard management routes lack an admin authentication layer, and agent deletion accepts existing records in any status. The specification calls for single-tenant admin access and limits deletion to offline or revoked agents.
+
 ---
 
 ## 1. Overview & Product Thesis
