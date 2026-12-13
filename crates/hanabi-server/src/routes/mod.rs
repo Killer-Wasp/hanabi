@@ -2,6 +2,7 @@
 pub mod agent_cp;
 /// Alert cluster query, disposition, and SSE stream handlers.
 pub mod alerts;
+pub mod classification;
 /// Cookie-based dashboard sign-in and profile handlers.
 pub mod auth_routes;
 /// Server identity, enrollment token, fleet, settings, sources, samples, and sink handlers.
@@ -82,6 +83,14 @@ pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
         )
         // Discovered Sources & Live Sample Tap
         .route("/api/v1/sources", get(management::get_sources))
+        .route(
+            "/api/v1/sources/classification",
+            get(classification::get_classification).put(classification::put_classification),
+        )
+        .route(
+            "/api/v1/sources/classification/test",
+            post(classification::test_classification),
+        )
         .route("/api/v1/samples", get(management::get_samples))
         // Clusters & SSE
         .route("/api/v1/clusters", get(alerts::get_clusters))

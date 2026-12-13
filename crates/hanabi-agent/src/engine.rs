@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use arc_swap::ArcSwap;
 use chrono::Utc;
 use hanabi_common::decode::{
-    build_hanabi_router_with_pipelines, classify_schema, decode_log_line, extract_event_timestamp,
+    build_hanabi_router_and_classifier, classify_schema, decode_log_line, extract_event_timestamp,
     field_matches_to_json,
 };
 use hanabi_common::dto::{AlertEvent, LiveSampleEvent, PipelineRoutingBundle, RuleBundleItem};
@@ -48,15 +48,19 @@ impl CompiledEngine {
     /// Builds an empty [`CompiledEngine`] matching zero rules.
     pub fn empty(enable_correlation: bool) -> Self {
         let empty_coll = SigmaCollection::default();
-        let router = build_hanabi_router_with_pipelines(&empty_coll, enable_correlation, None)
-            .expect("empty router builds");
+        let (router, classifier) = build_hanabi_router_and_classifier(
+            &empty_coll,
+            enable_correlation,
+            None,
+        )
+        .expect("empty router builds");
         Self {
             mode: if enable_correlation {
                 EngineMode::Correlated(Mutex::new(router))
             } else {
                 EngineMode::Stateless(router)
             },
-            classifier: SchemaClassifier::builtin(),
+            classifier,
             sigma_id_to_rule_id: HashMap::new(),
             title_to_rule_id: HashMap::new(),
             rule_version: String::new(),
@@ -122,7 +126,7 @@ impl CompiledEngine {
             combined.filters.extend(coll.filters);
         }
 
-        let router = build_hanabi_router_with_pipelines(&combined, enable_correlation, routing)
+        let (router, classifier) = build_hanabi_router_and_classifier(&combined, enable_correlation, routing)
             .map_err(|e| EngineCompileError::Eval(e.to_string()))?;
 
         Ok(Self {
@@ -131,7 +135,7 @@ impl CompiledEngine {
             } else {
                 EngineMode::Stateless(router)
             },
-            classifier: SchemaClassifier::builtin(),
+            classifier,
             sigma_id_to_rule_id,
             title_to_rule_id,
             rule_version: etag,

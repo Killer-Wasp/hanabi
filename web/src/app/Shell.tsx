@@ -29,7 +29,7 @@ const sections = [
   ] },
   { label: 'Pipeline & Fleet', pages: [
     { path: '/topology', label: 'Topology', icon: IconAffiliate },
-    { path: '/sources', label: 'Sources', icon: IconDatabase },
+    { path: '/sources', label: 'Log Sources', icon: IconDatabase },
     { path: '/fleet', label: 'Agent Fleet', icon: IconServer },
     { path: '/enrollment', label: 'Enrollment', icon: IconKey },
     { path: '/settings', label: 'Global Settings', icon: IconSettings },
@@ -155,7 +155,7 @@ export function Shell() {
       </AppShell.Header>
 
       <AppShell.Main className="main-area">
-        {section && <Tabs value={location.pathname} onChange={(value) => {
+        {section && location.pathname !== '/sources' && <Tabs value={location.pathname} onChange={(value) => {
           const page = workspace.find((item) => item.path === value);
           if (page) void navigate({ to: page.path });
         }} className="workspace-tabs">

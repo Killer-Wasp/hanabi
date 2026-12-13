@@ -13,6 +13,7 @@ use rsigma_runtime::input::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::classification::schema_classifier;
 use crate::dto::{BuiltinPipelineInfo, PipelineRoutingBundle, SchemaPipelineBinding};
 
 /// Decoded log event paired with format detection metadata.
@@ -223,6 +224,7 @@ pub fn default_hanabi_routing_bundle() -> PipelineRoutingBundle {
         default_pipelines: Vec::new(),
         aliases: HashMap::new(),
         version: 1,
+        schema_yaml: None,
     }
 }
 
@@ -278,6 +280,20 @@ pub fn build_hanabi_router_with_pipelines(
     enable_correlation: bool,
     routing: Option<&PipelineRoutingBundle>,
 ) -> Result<SchemaRouter, EvalError> {
+    build_hanabi_router_and_classifier(collection, enable_correlation, routing)
+        .map(|(router, _)| router)
+}
+
+/// Compiles a Hanabi router and its matching event classifier from a routing bundle.
+///
+/// # Errors
+///
+/// Returns [`EvalError`] if schema signatures or processing pipelines cannot be compiled.
+pub fn build_hanabi_router_and_classifier(
+    collection: &SigmaCollection,
+    enable_correlation: bool,
+    routing: Option<&PipelineRoutingBundle>,
+) -> Result<(SchemaRouter, SchemaClassifier), EvalError> {
     let mut coll = collection.clone();
     if !enable_correlation {
         coll.correlations.clear();
@@ -349,9 +365,11 @@ pub fn build_hanabi_router_with_pipelines(
         pipeline_sets.push(resolved);
     }
 
-    SchemaRouter::build(
+    let classifier = schema_classifier(effective.schema_yaml.as_deref())
+        .map_err(|e| EvalError::Pipeline(format!("invalid schema classification YAML: {e}")))?;
+    let router = SchemaRouter::build(
         &coll,
-        SchemaClassifier::builtin(),
+        classifier.clone(),
         plan,
         pipeline_sets,
         CorrelationConfig::default(),
@@ -359,7 +377,8 @@ pub fn build_hanabi_router_with_pipelines(
         MatchDetailLevel::Summary,
         Some(LogSourceExtractor::new()),
         false,
-    )
+    )?;
+    Ok((router, classifier))
 }
 
 fn lookup_json_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {

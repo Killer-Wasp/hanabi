@@ -342,6 +342,7 @@ transformations:
         default_pipelines: Vec::new(),
         aliases: HashMap::from([("generic_json".into(), "vendor_proc".into())]),
         version: 1,
+        schema_yaml: None,
     };
     let rule_yaml = r#"
 title: Custom Mapped Rule

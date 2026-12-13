@@ -211,7 +211,7 @@ pub async fn get_pipeline_routing_bundle(pool: &PgPool) -> Result<PipelineRoutin
     }
 
     let routing_row = query::<Postgres>(
-        "SELECT bindings, default_pipelines, aliases, version FROM pipeline_routing_config WHERE id = 1",
+        "SELECT bindings, default_pipelines, aliases, version, schema_yaml FROM pipeline_routing_config WHERE id = 1",
     )
     .fetch_optional(pool)
     .await?;
@@ -229,6 +229,7 @@ pub async fn get_pipeline_routing_bundle(pool: &PgPool) -> Result<PipelineRoutin
     let aliases_val: serde_json::Value = row.try_get("aliases")?;
     let aliases: HashMap<String, String> = serde_json::from_value(aliases_val).unwrap_or_default();
     let version: i64 = row.try_get("version")?;
+    let schema_yaml: Option<String> = row.try_get("schema_yaml")?;
 
     Ok(PipelineRoutingBundle {
         pipelines,
@@ -236,7 +237,33 @@ pub async fn get_pipeline_routing_bundle(pool: &PgPool) -> Result<PipelineRoutin
         default_pipelines,
         aliases,
         version,
+        schema_yaml,
     })
+}
+
+/// Publishes schema signatures if the routing bundle still has the expected version.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Conflict`] if another routing or classification update was published first.
+pub async fn update_schema_classification(
+    pool: &PgPool,
+    schema_yaml: Option<&str>,
+    expected_version: i64,
+) -> Result<i64, ApiError> {
+    let version = sqlx_core::query_scalar::query_scalar::<Postgres, i64>(
+        "UPDATE pipeline_routing_config SET schema_yaml = $1, version = version + 1, updated_at = now() WHERE id = 1 AND version = $2 RETURNING version",
+    )
+    .bind(schema_yaml)
+    .bind(expected_version)
+    .fetch_optional(pool)
+    .await?;
+    let Some(version) = version else {
+        return Err(ApiError::Conflict(
+            "Classification changed since it was loaded. Reload and retry.".to_owned(),
+        ));
+    };
+    Ok(version)
 }
 
 /// Validates and updates schema-to-pipeline bindings, default pipelines, and schema aliases.

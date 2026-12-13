@@ -1,0 +1,32 @@
+.conditionRow {
+  display: grid;
+  grid-template-columns: 142px minmax(120px, 1fr) minmax(180px, 1.5fr) auto;
+  align-items: end;
+}
+
+.conditionRow > * {
+  min-width: 0;
+}
+
+.conditionInput {
+  width: 100%;
+}
+
+@media (max-width: 48em) {
+  .conditionRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: stretch;
+  }
+
+  .conditionRow > :global(.mantine-Select-root),
+  .conditionRow > :global(.mantine-TextInput-root),
+  .conditionRow > :global(.mantine-TagsInput-root) {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .conditionRow > :global(.mantine-Button-root) {
+    grid-column: 2;
+    justify-self: end;
+  }
+}

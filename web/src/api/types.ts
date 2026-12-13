@@ -149,3 +149,15 @@ export interface LiveSamples {
   samples: LiveSample[];
   tap_enabled_agents: string[];
 }
+
+export interface SchemaClassificationConfig {
+  schema_yaml: string;
+  builtin_yaml: string;
+  version: number;
+}
+
+export interface SchemaClassificationResult {
+  line: string;
+  detected_format: string;
+  schema: string;
+}

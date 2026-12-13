@@ -55,6 +55,8 @@ const topology = createRoute({
 const sources = createRoute({
   getParentRoute: () => authenticated,
   path: 'sources',
+  validateSearch: (search: Record<string, unknown>): { tab?: 'configuration' } =>
+    search.tab === 'configuration' ? { tab: 'configuration' } : {},
   component: lazyRouteComponent(() => import('./features/sources/SourcesPage'), 'SourcesPage'),
 });
 const fleet = createRoute({

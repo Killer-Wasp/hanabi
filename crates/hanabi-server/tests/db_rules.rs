@@ -66,6 +66,7 @@ fn etag_is_deterministic_and_changes_on_version_bump() {
         default_pipelines: Vec::new(),
         aliases: Default::default(),
         version: 1,
+        schema_yaml: None,
     };
     let mut routing2 = routing1.clone();
     routing2.version = 2;

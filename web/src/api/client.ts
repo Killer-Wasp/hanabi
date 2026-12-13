@@ -8,6 +8,8 @@ import type {
   GlobalSettings,
   LiveSamples,
   ServerIdentity,
+  SchemaClassificationConfig,
+  SchemaClassificationResult,
   SourcesInventory,
 } from './types';
 
@@ -104,6 +106,9 @@ export const api = {
   revokeAgent: (id: string) => request<AgentSummary>(`/agents/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
   deleteAgent: (id: string) => request<void>(`/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   sources: (signal?: AbortSignal) => request<SourcesInventory>('/sources', { signal }),
+  schemaClassification: (signal?: AbortSignal) => request<SchemaClassificationConfig>('/sources/classification', { signal }),
+  updateSchemaClassification: (schema_yaml: string, expected_version: number) => request<SchemaClassificationConfig>('/sources/classification', { method: 'PUT', body: { schema_yaml, expected_version } }),
+  testSchemaClassification: (schema_yaml: string, sample_logs: string[]) => request<SchemaClassificationResult[]>('/sources/classification/test', { method: 'POST', body: { schema_yaml, sample_logs } }),
   samples: (options: { schema?: string; agent_id?: string; limit?: number }, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (options.schema) query.set('schema', options.schema);

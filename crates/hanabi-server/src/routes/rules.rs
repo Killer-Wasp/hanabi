@@ -5,6 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use hanabi_common::decode::default_hanabi_routing_bundle;
 use hanabi_common::dto::{
     CoverageWeightPreset, CreateRuleRequest, LintRequest, RuleKind, RuleTestRequest,
     UpdateRuleRequest,
@@ -167,11 +168,13 @@ pub async fn test_rules(
     } else {
         Vec::new()
     };
-    let routing = if req.use_configured_pipelines {
-        Some(get_pipeline_routing_bundle(&state.pool).await?)
-    } else {
-        None
-    };
+    let mut routing = get_pipeline_routing_bundle(&state.pool).await?;
+    if !req.use_configured_pipelines {
+        let schema_yaml = routing.schema_yaml.take();
+        routing = default_hanabi_routing_bundle();
+        routing.schema_yaml = schema_yaml;
+    }
+    let routing = Some(routing);
 
     let yaml_content = req.yaml_content;
     let sample_logs = req.sample_logs;

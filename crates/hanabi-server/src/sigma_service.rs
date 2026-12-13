@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hanabi_common::decode::{
-    build_hanabi_router_with_pipelines, classify_schema, decode_log_line, field_matches_to_json,
+    build_hanabi_router_and_classifier, build_hanabi_router_with_pipelines, classify_schema,
+    decode_log_line, field_matches_to_json,
 };
 use hanabi_common::dto::{
     AgentSummary, CorrelationMatchInfo, CoverageResponse, CoverageRuleRef, CoverageStatus,
@@ -11,7 +12,6 @@ use hanabi_common::dto::{
     SchemaDriftWarning, SchemaHealthSummary, SourceHealthStatus, SourceRuleRef,
     SourcesInventoryResponse, TopSourceAlertVolume,
 };
-use rsigma_eval::SchemaClassifier;
 use rsigma_parser::lint::lint_yaml_str;
 use rsigma_parser::{Detection, FilterRuleTarget, SigmaCollection, parse_sigma_yaml};
 use serde_json::{Map, Value};
@@ -427,9 +427,12 @@ pub fn test_rules_against_logs_with_options(
     }
 
     let run_correlation = enable_correlation || !filtered_coll.correlations.is_empty();
-    let mut router =
-        build_hanabi_router_with_pipelines(&filtered_coll, run_correlation, routing)
-            .map_err(|e| ApiError::Unprocessable(format!("failed to compile rules: {e}"), None))?;
+    let (mut router, classifier) = build_hanabi_router_and_classifier(
+        &filtered_coll,
+        run_correlation,
+        routing,
+    )
+    .map_err(|e| ApiError::Unprocessable(format!("failed to compile rules: {e}"), None))?;
 
     let mut unfiltered_router = if has_extra_filters {
         Some(
@@ -441,7 +444,6 @@ pub fn test_rules_against_logs_with_options(
         None
     };
 
-    let classifier = SchemaClassifier::builtin();
     let mut results = Vec::with_capacity(sample_logs.len());
 
     for line in sample_logs {

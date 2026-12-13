@@ -173,6 +173,7 @@ level: medium
         default_pipelines: Vec::new(),
         aliases: HashMap::from([("generic_json".to_string(), "vendor_alias".to_string())]),
         version: 1,
+        schema_yaml: None,
     };
 
     let router = build_hanabi_router_with_pipelines(&collection, false, Some(&routing)).unwrap();

@@ -159,6 +159,7 @@ transformations:
         default_pipelines: Vec::new(),
         aliases: HashMap::from([("generic_json".into(), "vendor_custom".into())]),
         version: 1,
+        schema_yaml: None,
     };
 
     handle

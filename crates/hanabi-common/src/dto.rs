@@ -1483,6 +1483,9 @@ pub struct PipelineRoutingBundle {
     /// Monotonic routing configuration version used in rule bundle ETag computation.
     #[serde(default)]
     pub version: i64,
+    /// Optional editable schema signature YAML. `None` selects the shipped RSigma classifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_yaml: Option<String>,
 }
 
 /// Request payload for updating schema-to-pipeline bindings and schema aliases.
@@ -1496,6 +1499,46 @@ pub struct UpdatePipelineRoutingRequest {
     /// Schema alias map (`alias -> target`).
     #[serde(default)]
     pub aliases: HashMap<String, String>,
+}
+
+/// Request for publishing editable schema signatures.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateSchemaClassificationRequest {
+    /// YAML document using the RSigma `schemas` format.
+    pub schema_yaml: String,
+    /// Routing version the editor loaded, used for optimistic concurrency.
+    pub expected_version: i64,
+}
+
+/// Draft signature YAML and the version of the active pipeline routing bundle.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SchemaClassificationResponse {
+    /// Active editable YAML, or the shipped baseline when no custom YAML is saved.
+    pub schema_yaml: String,
+    /// Shipped platform baseline for schema signatures.
+    pub builtin_yaml: String,
+    /// Shared routing and classification version.
+    pub version: i64,
+}
+
+/// Request to preview schema labels for sample log lines.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SchemaClassificationTestRequest {
+    /// Draft YAML to compile for this preview.
+    pub schema_yaml: String,
+    /// Sample JSON, syslog, CEF, or logfmt lines.
+    pub sample_logs: Vec<String>,
+}
+
+/// Classified sample line returned by a schema preview.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SchemaClassificationTestResult {
+    /// Original input line.
+    pub line: String,
+    /// Detected input format.
+    pub detected_format: String,
+    /// Classified schema label.
+    pub schema: String,
 }
 
 /// Combined response returned by `GET /api/v1/pipelines`.

@@ -27,6 +27,6 @@ pnpm test
 pnpm run build
 ```
 
-The dashboard includes fleet and source operations, alert triage, the Sigma rule workbench, suppression policies, pipeline routing, outbound sinks, and coverage. Fleet telemetry refreshes every eight seconds and agent status events trigger an immediate refresh. Agent cards show the last observed throughput readings and open a drawer filtered to that agent's live samples. Enrollment generates a one-time token and CLI, Docker, or Compose configuration with the real server identity.
+The dashboard includes fleet and source operations, alert triage, the Sigma rule workbench, suppression policies, pipeline routing, outbound sinks, and coverage. The Sources page includes a visual log schema signature editor and a locally bundled Monaco YAML editor over the same draft, with sample preview, built-in restore, and publish actions. Fleet telemetry refreshes every eight seconds and agent status events trigger an immediate refresh. Agent cards show the last observed throughput readings and open a drawer filtered to that agent's live samples. Enrollment generates a one-time token and CLI, Docker, or Compose configuration with the real server identity.
 
 See [AGENTS.md](./AGENTS.md) for web project conventions.
