@@ -1,0 +1,9 @@
+.git
+.DS_Store
+.env
+target
+web/node_modules
+web/dist
+docs
+design
+fixtures

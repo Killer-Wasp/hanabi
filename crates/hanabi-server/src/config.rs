@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::Parser;
 
 /// Command-line and environment variable configuration for `hanabi-server`.
-#[derive(Debug, Clone, Parser)]
+#[derive(Clone, Parser)]
 #[command(
     name = "hanabi-server",
     about = "Hanabi threat detection control plane"
@@ -34,12 +34,32 @@ pub struct ServerConfig {
     pub bootstrap_enrollment_token: Option<String>,
 
     /// Optional directory serving the built web SPA as a fallback route.
-    #[arg(long, env = "HANABI_WEB_DIST_DIR")]
+    #[arg(long, env = "HANABI_WEB_DIST_DIR", default_value = "/app/web")]
     pub web_dist_dir: Option<PathBuf>,
 
     /// Interval in seconds between background stale-agent sweep checks.
     #[arg(long, env = "HANABI_STALE_SWEEP_SECS", default_value_t = 15)]
     pub stale_sweep_secs: u64,
+
+    /// Deployment administrator email, required together with `HANABI_ADMIN_PASSWORD`.
+    #[arg(long, env = "HANABI_ADMIN_EMAIL")]
+    pub admin_email: Option<String>,
+
+    /// Deployment administrator password. Kept out of `Debug` output.
+    #[arg(long, env = "HANABI_ADMIN_PASSWORD", hide_env_values = true)]
+    pub admin_password: Option<String>,
+
+    /// Optional administrator display name.
+    #[arg(
+        long,
+        env = "HANABI_ADMIN_DISPLAY_NAME",
+        default_value = "Administrator"
+    )]
+    pub admin_display_name: String,
+
+    /// Set false only when serving local development over HTTP.
+    #[arg(long, env = "HANABI_DASHBOARD_SECURE_COOKIE", default_value_t = true, action = clap::ArgAction::Set)]
+    pub dashboard_secure_cookie: bool,
 }
 
 impl ServerConfig {

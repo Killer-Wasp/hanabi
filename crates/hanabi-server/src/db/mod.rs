@@ -58,6 +58,13 @@ pub fn embedded_migrator() -> Migrator {
                 Cow::Borrowed(include_str!("../../migrations/0002_p0_features.sql")),
                 false,
             ),
+            Migration::new(
+                3,
+                Cow::Borrowed("dashboard_auth"),
+                MigrationType::Simple,
+                Cow::Borrowed(include_str!("../../migrations/0003_dashboard_auth.sql")),
+                false,
+            ),
         ]),
         ..Migrator::DEFAULT
     }

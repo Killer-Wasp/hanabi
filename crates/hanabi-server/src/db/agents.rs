@@ -16,6 +16,7 @@ use hanabi_common::dto::{
     HeartbeatRequest, HeartbeatResponse, ReportedStatus, SourceType,
 };
 use sqlx_core::query::query;
+use sqlx_core::query_scalar::query_scalar;
 use sqlx_core::row::Row;
 use sqlx_core::types::Json;
 use sqlx_postgres::{PgPool, PgRow, Postgres};
@@ -707,12 +708,24 @@ pub async fn revoke_agent(pool: &PgPool, agent_id: &str) -> Result<AgentSummary,
 ///
 /// Returns [`ApiError::NotFound`] if no agent exists with `agent_id`.
 pub async fn delete_agent(pool: &PgPool, agent_id: &str) -> Result<(), ApiError> {
-    let res = query::<Postgres>("DELETE FROM agents WHERE agent_id = $1")
+    let res = query::<Postgres>(
+        "DELETE FROM agents WHERE agent_id = $1 AND (revoked_at IS NOT NULL OR reported_status = 'offline')",
+    )
         .bind(agent_id)
         .execute(pool)
         .await?;
-    if res.rows_affected() == 0 {
-        return Err(ApiError::NotFound(format!("agent '{agent_id}' not found")));
+    if res.rows_affected() > 0 {
+        return Ok(());
     }
-    Ok(())
+    let exists: bool =
+        query_scalar::<Postgres, bool>("SELECT EXISTS (SELECT 1 FROM agents WHERE agent_id = $1)")
+            .bind(agent_id)
+            .fetch_one(pool)
+            .await?;
+    if exists {
+        return Err(ApiError::Conflict(format!(
+            "agent '{agent_id}' must be offline or revoked before deletion"
+        )));
+    }
+    Err(ApiError::NotFound(format!("agent '{agent_id}' not found")))
 }

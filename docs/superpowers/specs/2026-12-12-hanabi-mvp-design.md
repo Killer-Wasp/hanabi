@@ -6,7 +6,7 @@
 
 The [server](../../../crates/hanabi-server/README.md) and [agent](../../../crates/hanabi-agent/README.md) READMEs describe the current endpoints, flags, and crate-local Dockerfiles. The [roadmap](../../future-improvements-axoflow-benchmark.md#3-feature-improvements-roadmap) records backend features added after this MVP specification, and [`design/index.html`](../../../design/index.html) is the interactive dashboard prototype.
 
-Two server-side requirements in this specification still need enforcement. Dashboard management routes lack an admin authentication layer, and agent deletion accepts existing records in any status. The specification calls for single-tenant admin access and limits deletion to offline or revoked agents.
+Dashboard management routes require a deployment administrator's session. The server permits deletion of offline or revoked agent records.
 
 ---
 
@@ -373,4 +373,4 @@ Built with **React + TypeScript + Vite + Mantine UI**, compiled into static asse
    - Verify agent lifecycle: (a) first-boot enrollment persists creds and verifies Ed25519 signature, (b) restart uses `POST /api/v1/agents/handshake` with saved creds, (c) updating global settings pushes new `AgentConfig` live on the next heartbeat, (d) setting a per-agent override takes precedence and clearing (`null`) reverts to global, (e) revoking an agent causes `401` and clean non-zero agent exit, and (f) graceful `SIGTERM` marks the agent `offline` and emits an `agent_status` SSE event.
    - Run `hanabi-agent --source file` and `hanabi-agent --source http` against realistic fixtures in `fixtures/` (Elastic Beats/ECS Windows process creation, CEF firewall logs, Linux Syslog auth logs, and malformed lines) and verify alert clustering, ETag rule hot-reload, disposition persistence, and `/api/v1/coverage` health status.
 3. **Frontend & Container Verification (`web/` + Docker):**
-   - TypeScript typecheck (`tsc --noEmit`), production Vite build (`npm run build`), Vitest unit tests for API hooks/SSE handlers/config override forms, and live end-to-end UI check (global header status pill, Enroll Agent modal, global & per-agent settings drawers, live alerts) against Docker Compose (`postgres` + `hanabi-server` + `hanabi-agent`).
+   - TypeScript typecheck (`pnpm run typecheck`), production Vite build (`pnpm run build`), Vitest unit tests for API hooks/SSE handlers/config override forms, and live end-to-end UI check (global header status pill, Enroll Agent modal, global & per-agent settings drawers, live alerts) against Docker Compose (`postgres` + `hanabi-server` + `hanabi-agent`).

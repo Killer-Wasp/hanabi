@@ -2,6 +2,8 @@
 pub mod agent_cp;
 /// Alert cluster query, disposition, and SSE stream handlers.
 pub mod alerts;
+/// Cookie-based dashboard sign-in and profile handlers.
+pub mod auth_routes;
 /// Server identity, enrollment token, fleet, settings, sources, samples, and sink handlers.
 pub mod management;
 /// Custom `rsigma` processing pipeline and routing handlers.
@@ -12,17 +14,31 @@ pub mod rules;
 use std::path::PathBuf;
 
 use axum::Router;
-use axum::http::StatusCode;
-use axum::routing::{delete, get, patch, post, put};
-use tower_http::cors::CorsLayer;
+use axum::http::{StatusCode, Uri, header};
+use axum::response::{Html, IntoResponse};
+use axum::routing::{any, delete, get, patch, post, put};
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 use crate::AppState;
 
+async fn api_not_found() -> axum::response::Response {
+    let mut response = StatusCode::NOT_FOUND.into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
+}
+
 /// Builds the Axum [`Router`] for all API endpoints and optional static SPA serving.
 pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
     let api = Router::new()
+        .route("/api/v1/auth/login", post(auth_routes::login))
+        .route("/api/v1/auth/session", get(auth_routes::current))
+        .route("/api/v1/auth/logout", post(auth_routes::logout))
+        .route("/api/v1/auth/profile", patch(auth_routes::update_profile))
+        .route("/api/v1/auth/password", put(auth_routes::update_password))
         .route("/healthz", get(|| async { StatusCode::OK }))
         // Agent Control Plane
         .route("/api/v1/agents/enroll", post(agent_cp::enroll))
@@ -121,14 +137,43 @@ pub fn build_router(state: AppState, web_dist_dir: Option<&PathBuf>) -> Router {
             put(management::put_sink).delete(management::remove_sink),
         )
         .route("/api/v1/sinks/{id}/test", post(management::test_sink))
-        .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
+        .with_state(state.clone());
+
+    let api = crate::dashboard_auth::protect(api, state.clone())
+        .route("/api", any(api_not_found))
+        .route("/api/{*path}", any(api_not_found));
 
     if let Some(dir) = web_dist_dir
         && dir.exists()
     {
-        return api.fallback_service(ServeDir::new(dir));
+        let index_path = dir.join("index.html");
+        return api
+            .route_service("/assets/{*path}", ServeDir::new(dir))
+            .fallback(get(move |uri: Uri| {
+                let index_path = index_path.clone();
+                async move {
+                    if uri
+                        .path()
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|part| part.contains('.'))
+                    {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    match tokio::fs::read_to_string(index_path).await {
+                        Ok(html) => {
+                            let mut response = Html(html).into_response();
+                            response.headers_mut().insert(
+                                header::CACHE_CONTROL,
+                                axum::http::HeaderValue::from_static("no-cache"),
+                            );
+                            response
+                        }
+                        Err(_) => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            }));
     }
 
     api

@@ -1,10 +1,10 @@
-# Future web/ SPA build stage can plug in here:
-# FROM node:22-alpine AS web-builder
-# WORKDIR /web
-# COPY web/package*.json ./
-# RUN npm ci
-# COPY web/ ./
-# RUN npm run build
+FROM node:22-alpine AS web-builder
+WORKDIR /web
+RUN corepack enable pnpm
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm run build
 
 FROM rust:1-bookworm AS builder
 
@@ -23,13 +23,14 @@ RUN apt-get update \
     && mkdir -p /app/rules
 
 COPY --from=builder /app/target/release/hanabi-server /usr/local/bin/hanabi-server
+COPY --from=web-builder /web/dist /app/web
 COPY rules /app/rules
-# COPY --from=web-builder /web/dist /app/web
 
 RUN chown -R hanabi:hanabi /app
 
 USER hanabi
 WORKDIR /app
+ENV HANABI_WEB_DIST_DIR=/app/web
 
 EXPOSE 8080
 

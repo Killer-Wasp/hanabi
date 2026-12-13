@@ -29,6 +29,7 @@ use sqlx_postgres::Postgres;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -102,13 +103,15 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
 
     // Clean state for deterministic test run.
     query::<Postgres>(
-        "TRUNCATE server_identity, enrollment_tokens, agent_settings_global, agents, rules, alert_clusters, alerts, sinks, processing_pipelines, pipeline_routing_config CASCADE",
+        "TRUNCATE server_identity, enrollment_tokens, agent_settings_global, agents, rules, alert_clusters, alerts, sinks, processing_pipelines, pipeline_routing_config, dashboard_sessions, dashboard_users CASCADE",
     )
     .execute(&pool)
     .await
     .unwrap();
 
     let bootstrap_token = "hanabi_enroll_test_bootstrap";
+    let admin_email = format!("hanabi-e2e-{}@example.test", Uuid::new_v4());
+    let admin_password = "hanabi-e2e-password-long-enough";
     let server_cfg = ServerConfig {
         database_url: Some(db_url.clone()),
         fallback_database_url: None,
@@ -118,26 +121,183 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
         bootstrap_enrollment_token: Some(bootstrap_token.to_string()),
         web_dist_dir: None,
         stale_sweep_secs: 1,
+        admin_email: Some(admin_email.clone()),
+        admin_password: Some(admin_password.to_string()),
+        admin_display_name: "E2E Admin".to_string(),
+        dashboard_secure_cookie: false,
     };
 
     let server_shutdown = CancellationToken::new();
     let state = build_state_and_workers(pool.clone(), &server_cfg, server_shutdown.clone())
         .await
         .unwrap();
-    let app = build_app(state, None);
+    hanabi_server::dashboard_auth::provision_admin(
+        &pool,
+        Some(&admin_email),
+        Some("a-different-password-that-must-not-replace-the-first"),
+        "Different Name",
+        &state.dashboard_auth,
+    )
+    .await
+    .unwrap();
+    let web_dist = TempDir::new().unwrap();
+    std::fs::create_dir_all(web_dist.path().join("assets")).unwrap();
+    std::fs::write(
+        web_dist.path().join("index.html"),
+        "<!doctype html><html><body>Hanabi SPA</body></html>",
+    )
+    .unwrap();
+    std::fs::write(
+        web_dist.path().join("assets/app.js"),
+        "window.hanabi = true;",
+    )
+    .unwrap();
+    let web_dist_dir = web_dist.path().to_path_buf();
+    let app = build_app(state, Some(&web_dist_dir));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server_addr: SocketAddr = listener.local_addr().unwrap();
     let base_url = format!("http://{server_addr}");
 
     let server_handle = tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .default_headers({
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("x-hanabi-dashboard", "1".parse().unwrap());
+            headers
+        })
         .build()
         .unwrap();
+
+    let login = client
+        .post(format!("{base_url}/api/v1/auth/login"))
+        .json(&serde_json::json!({"email": admin_email, "password": admin_password}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let login_cookie = login.headers()[reqwest::header::SET_COOKIE]
+        .to_str()
+        .unwrap();
+    assert!(login_cookie.contains("HttpOnly; SameSite=Lax"));
+    assert!(!login_cookie.contains("; Secure"));
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .default_headers({
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("x-hanabi-dashboard", "1".parse().unwrap());
+            headers.insert(
+                reqwest::header::COOKIE,
+                login_cookie.split(';').next().unwrap().parse().unwrap(),
+            );
+            headers
+        })
+        .build()
+        .unwrap();
+    let session = client
+        .get(format!("{base_url}/api/v1/auth/session"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(session.status(), StatusCode::OK);
+    assert_eq!(
+        session.headers()[reqwest::header::CACHE_CONTROL],
+        "no-store"
+    );
+
+    let denied_client = reqwest::Client::new();
+    let login_only_client = reqwest::Client::builder()
+        .default_headers({
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("x-hanabi-dashboard", "1".parse().unwrap());
+            headers
+        })
+        .build()
+        .unwrap();
+    let wrong_password = login_only_client
+        .post(format!("{base_url}/api/v1/auth/login"))
+        .json(&serde_json::json!({"email": admin_email, "password": "wrong-password"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_password.status(), StatusCode::UNAUTHORIZED);
+    let wrong_password_body = wrong_password.text().await.unwrap();
+    let unknown_email = login_only_client
+        .post(format!("{base_url}/api/v1/auth/login"))
+        .json(&serde_json::json!({"email": "unknown@example.test", "password": "wrong-password"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_email.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(unknown_email.text().await.unwrap(), wrong_password_body);
+    assert_eq!(
+        denied_client
+            .get(format!("{base_url}/fleet"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "<!doctype html><html><body>Hanabi SPA</body></html>"
+    );
+    assert_eq!(
+        denied_client
+            .get(format!("{base_url}/assets/app.js"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "window.hanabi = true;"
+    );
+    assert_eq!(
+        denied_client
+            .get(format!("{base_url}/assets/missing.js"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        denied_client
+            .get(format!("{base_url}/api/v1/agents"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        denied_client
+            .get(format!("{base_url}/api/v1/unknown-path"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        denied_client
+            .post(format!("{base_url}/api/v1/auth/login"))
+            .json(&serde_json::json!({"email": admin_email, "password": admin_password}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
 
     // ------------------------------------------------------------------------
     // 1. Server Identity & Enrollment Token Security
@@ -274,7 +434,18 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
     let sse_events: Arc<Mutex<Vec<ReceivedEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sse_events_bg = sse_events.clone();
     let sse_url = format!("{base_url}/api/v1/stream/events");
-    let sse_client = reqwest::Client::new();
+    let sse_client = reqwest::Client::builder()
+        .default_headers({
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("x-hanabi-dashboard", "1".parse().unwrap());
+            headers.insert(
+                reqwest::header::COOKIE,
+                login_cookie.split(';').next().unwrap().parse().unwrap(),
+            );
+            headers
+        })
+        .build()
+        .unwrap();
     let sse_task = tokio::spawn(async move {
         let mut resp = sse_client.get(&sse_url).send().await.unwrap();
         let mut buf = String::new();
@@ -862,6 +1033,123 @@ async fn full_end_to_end_lifecycle_and_detection_pipeline() {
         .collect();
     assert!(sse_types.contains("offline"));
     assert!(sse_types.contains("revoked"));
+
+    for (agent_id, status, revoked_at, last_heartbeat) in [
+        ("delete-online", "healthy", None, "now()"),
+        ("delete-degraded", "degraded", None, "now()"),
+        (
+            "delete-stale",
+            "healthy",
+            None,
+            "now() - interval '5 minutes'",
+        ),
+        ("delete-offline", "offline", None, "now()"),
+        ("delete-revoked", "healthy", Some("now()"), "now()"),
+    ] {
+        let sql = format!(
+            "INSERT INTO agents (agent_id, secret_hash, source_type, reported_status, last_heartbeat_at, revoked_at) VALUES ($1, 'test', 'http', $2, {last_heartbeat}, {})",
+            revoked_at.unwrap_or("NULL")
+        );
+        sqlx_core::query::query::<Postgres>(&sql)
+            .bind(agent_id)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let response = client
+            .delete(format!("{base_url}/api/v1/agents/{agent_id}"))
+            .send()
+            .await
+            .unwrap();
+        let expected = if status == "offline" || revoked_at.is_some() {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::CONFLICT
+        };
+        assert_eq!(
+            response.status(),
+            expected,
+            "deletion result for {agent_id}"
+        );
+    }
+
+    let profile = client
+        .patch(format!("{base_url}/api/v1/auth/profile"))
+        .json(&serde_json::json!({"display_name": "Hanabi Operator"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(profile.status(), StatusCode::OK);
+    assert_eq!(
+        profile.json::<Value>().await.unwrap()["display_name"],
+        "Hanabi Operator"
+    );
+
+    let password_change = client
+        .put(format!("{base_url}/api/v1/auth/password"))
+        .json(&serde_json::json!({
+            "current_password": admin_password,
+            "new_password": "hanabi-e2e-updated-password-long-enough"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(password_change.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        client
+            .get(format!("{base_url}/api/v1/auth/session"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let relogin = client
+        .post(format!("{base_url}/api/v1/auth/login"))
+        .json(&serde_json::json!({
+            "email": admin_email,
+            "password": "hanabi-e2e-updated-password-long-enough"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(relogin.status(), StatusCode::OK);
+    let relogin_cookie = relogin.headers()[reqwest::header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let session_client = reqwest::Client::builder()
+        .default_headers({
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert("x-hanabi-dashboard", "1".parse().unwrap());
+            headers.insert(reqwest::header::COOKIE, relogin_cookie.parse().unwrap());
+            headers
+        })
+        .build()
+        .unwrap();
+    let logout = session_client
+        .post(format!("{base_url}/api/v1/auth/logout"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    assert!(
+        logout.headers()[reqwest::header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert_eq!(
+        session_client
+            .get(format!("{base_url}/api/v1/auth/session"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
 
     let _ = sd2;
     sse_task.abort();

@@ -3,14 +3,14 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::Stream;
 use hanabi_common::dto::{SseEvent, SuppressionDraftResponse, UpdateDispositionRequest};
 use serde::Deserialize;
 use serde_json::json;
-use tokio_stream::StreamExt;
-use tokio_stream::wrappers::BroadcastStream;
+use sqlx_core::query_scalar::query_scalar;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -126,19 +126,51 @@ pub async fn post_suppression_draft(
 /// `GET /api/v1/stream/events` handler streaming real-time SSE alert cluster and agent updates.
 pub async fn stream_events(
     State(state): State<AppState>,
+    headers: HeaderMap,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let token = headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|cookies| {
+            cookies.split(';').find_map(|cookie| {
+                let (name, value) = cookie.trim().split_once('=')?;
+                (name == "hanabi_session").then(|| value.to_owned())
+            })
+        });
     let rx = state.sse_tx.subscribe();
-    let stream = BroadcastStream::new(rx).filter_map(|msg| match msg {
-        Ok(SseEvent::AlertCluster(cluster)) => {
-            let data = serde_json::to_string(&cluster).ok()?;
-            Some(Ok(Event::default().event("alert_cluster").data(data)))
-        }
-        Ok(SseEvent::AgentStatus(agent)) => {
-            let data = serde_json::to_string(&agent).ok()?;
-            Some(Ok(Event::default().event("agent_status").data(data)))
-        }
-        Err(_) => None,
-    });
+    let pool = state.pool.clone();
+    let expiry_check = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(30),
+        Duration::from_secs(30),
+    );
+    let stream = futures_util::stream::unfold(
+        (rx, expiry_check, token, pool),
+        |(mut rx, mut check, token, pool)| async move {
+            loop {
+                tokio::select! {
+                    _ = check.tick() => {
+                        let valid = if let Some(token) = token.as_deref() {
+                            query_scalar::<sqlx_postgres::Postgres, bool>(
+                                "SELECT EXISTS (SELECT 1 FROM dashboard_sessions WHERE token_hash=$1 AND expires_at>now())"
+                            ).bind(hanabi_common::crypto::sha256_hex(token)).fetch_one(&pool).await.unwrap_or(false)
+                        } else { false };
+                        if !valid { return None; }
+                    }
+                    message = rx.recv() => {
+                        let event = match message {
+                            Ok(SseEvent::AlertCluster(cluster)) => serde_json::to_string(&cluster)
+                                .ok().map(|data| Event::default().event("alert_cluster").data(data)),
+                            Ok(SseEvent::AgentStatus(agent)) => serde_json::to_string(&agent)
+                                .ok().map(|data| Event::default().event("agent_status").data(data)),
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                        };
+                        if let Some(event) = event { return Some((Ok(event), (rx, check, token, pool))); }
+                    }
+                }
+            }
+        },
+    );
 
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }

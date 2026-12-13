@@ -33,6 +33,7 @@ crates/hanabi-server/
 │       ├── mod.rs         # Axum router wiring and optional static SPA fallback
 │       ├── agent_cp.rs    # Agent enrollment, handshake, rule bundle, alerts, heartbeat
 │       ├── alerts.rs      # Cluster listing/detail/disposition, suppression draft, SSE event stream
+│       ├── auth_routes.rs # Dashboard sign-in, sessions, and account profile
 │       ├── management.rs  # Server identity, tokens, fleet, settings, sources, live samples, sinks
 │       ├── pipelines.rs   # Processing pipeline CRUD, YAML validation, schema routing/aliases
 │       └── rules.rs       # Rule & suppression policy CRUD, lint, dry-run test, ATT&CK coverage
@@ -58,13 +59,26 @@ Configured via CLI flags or environment variables in `ServerConfig`:
 | `--rules-dir` | `HANABI_RULES_DIR` | `./rules` | Directory of starter Sigma rule packs seeded when DB is empty |
 | `--server-signing-key` | `HANABI_SERVER_SIGNING_KEY` | Auto-generated | Optional base64-encoded Ed25519 signing key seed |
 | `--bootstrap-enrollment-token` | `HANABI_BOOTSTRAP_ENROLLMENT_TOKEN` | None | Optional initial enrollment token seeded on startup |
-| `--web-dist-dir` | `HANABI_WEB_DIST_DIR` | None | Optional built frontend directory served as fallback |
+| `--web-dist-dir` | `HANABI_WEB_DIST_DIR` | `/app/web` | Built SPA directory served by the server |
 | `--stale-sweep-secs` | `HANABI_STALE_SWEEP_SECS` | `15` | Interval in seconds between stale-agent sweep checks |
+| — | `HANABI_ADMIN_EMAIL` | None | Initial dashboard administrator email. Set together with the password |
+| — | `HANABI_ADMIN_PASSWORD` | None | Initial dashboard administrator password. Minimum 15 characters, maximum 1024 bytes |
+| — | `HANABI_ADMIN_DISPLAY_NAME` | `Administrator` | Display name for the initial administrator |
+| — | `HANABI_DASHBOARD_SECURE_COOKIE` | `true` | Set `false` only for local HTTP development |
+
+The initial administrator is inserted only when the dashboard user table is empty. Startup keeps the existing account unchanged. Do not pass credentials as command line flags because process listings can expose command arguments. For local Compose over HTTP, export `HANABI_ADMIN_EMAIL` and `HANABI_ADMIN_PASSWORD` in the shell or `.env` file before starting the stack. For deployments, use HTTPS and the default secure cookie setting. Passwords are hashed with Argon2id, and browser sessions use opaque host-only HttpOnly cookies. Only `/healthz` and authenticated agent bearer endpoints are available without a dashboard session. Browser mutations require the same-origin `X-Hanabi-Dashboard: 1` request header.
 
 ## HTTP API Endpoints
 
 ### Health
 - `GET /healthz`
+
+### Dashboard Authentication
+- `POST /api/v1/auth/login` with `{ "email", "password" }`
+- `GET /api/v1/auth/session`
+- `POST /api/v1/auth/logout`
+- `PATCH /api/v1/auth/profile` with `{ "display_name" }`
+- `PUT /api/v1/auth/password` with `{ "current_password", "new_password" }`
 
 ### Agent Control Plane
 - `POST /api/v1/agents/enroll`
@@ -84,7 +98,7 @@ Configured via CLI flags or environment variables in `ServerConfig`:
 - `PATCH /api/v1/agents/{agent_id}/config`
 - `POST /api/v1/agents/{agent_id}/sample-tap`
 - `POST /api/v1/agents/{agent_id}/revoke`
-- `DELETE /api/v1/agents/{agent_id}`
+- `DELETE /api/v1/agents/{agent_id}` (only offline or revoked agents can be removed)
 - `GET /api/v1/sources`
 - `GET /api/v1/samples`
 
@@ -127,7 +141,19 @@ Run locally against a running PostgreSQL instance:
 HANABI_DATABASE_URL=postgres://hanabi:hanabi@localhost:5432/hanabi cargo run -p hanabi-server
 ```
 
-Build the container image from the **workspace root** (the Dockerfile copies workspace manifests, `crates/`, and `rules/`):
+For dashboard sign-in during local development, set the deployment administrator and disable the secure cookie only on localhost:
+
+```sh
+HANABI_DATABASE_URL=postgres://hanabi:hanabi@localhost:5432/hanabi \
+HANABI_ADMIN_EMAIL=admin@example.test \
+HANABI_ADMIN_PASSWORD='use-a-long-development-password' \
+HANABI_DASHBOARD_SECURE_COOKIE=false \
+cargo run -p hanabi-server
+```
+
+The Vite app runs from `web/` and proxies API requests to `http://127.0.0.1:8080` by default. Set `HANABI_API_TARGET` to change the backend URL.
+
+Build the container image from the **workspace root** (the Dockerfile builds the React app before compiling the server):
 
 ```sh
 docker build -f crates/hanabi-server/Dockerfile -t hanabi-server .

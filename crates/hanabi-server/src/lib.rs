@@ -4,6 +4,8 @@
 pub mod auth;
 /// CLI flags and environment variable configuration for `hanabi-server`.
 pub mod config;
+/// Cookie-backed dashboard administrator sessions.
+pub mod dashboard_auth;
 /// PostgreSQL schema migrations, bootstrapping, and query modules.
 pub mod db;
 /// Unified HTTP API error type and SQLx conversion.
@@ -50,6 +52,8 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     /// In-memory bounded ring buffer storing live sample tap events from agents.
     pub sample_store: Arc<RwLock<SampleTapStore>>,
+    /// Dashboard administrator session configuration.
+    pub dashboard_auth: dashboard_auth::DashboardAuth,
 }
 
 /// Builds the full Axum [`Router`] with all API routes and optional static SPA fallback.
@@ -67,6 +71,18 @@ pub async fn build_state_and_workers(
     cfg: &ServerConfig,
     shutdown: CancellationToken,
 ) -> anyhow::Result<AppState> {
+    let dashboard_auth =
+        dashboard_auth::DashboardAuth::new(pool.clone(), cfg.dashboard_secure_cookie);
+    dashboard_auth::provision_admin(
+        &pool,
+        cfg.admin_email.as_deref().filter(|value| !value.is_empty()),
+        cfg.admin_password
+            .as_deref()
+            .filter(|value| !value.is_empty()),
+        &cfg.admin_display_name,
+        &dashboard_auth,
+    )
+    .await?;
     let identity = bootstrap_server_state(&pool, cfg).await?;
     let (sse_tx, _) = broadcast::channel::<SseEvent>(1024);
     let http_client = reqwest::Client::builder()
@@ -82,5 +98,6 @@ pub async fn build_state_and_workers(
         sink_tx,
         http_client,
         sample_store: Arc::new(RwLock::new(SampleTapStore::new())),
+        dashboard_auth,
     })
 }
