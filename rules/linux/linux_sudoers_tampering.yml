@@ -1,0 +1,18 @@
+title: Linux Sudoers Configuration Tampering
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a3002
+status: stable
+description: Detects references to sudoers modification or visudo execution in Linux system logs.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  product: linux
+  service: syslog
+detection:
+  keywords:
+    - '/etc/sudoers'
+    - 'visudo'
+  condition: keywords
+level: high
+tags:
+  - attack.privilege_escalation
+  - attack.t1548.003

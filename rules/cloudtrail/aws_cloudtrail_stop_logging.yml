@@ -1,0 +1,17 @@
+title: AWS CloudTrail Logging Stopped
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a4002
+status: stable
+description: Detects CloudTrail StopLogging API calls used to evade cloud audit logging.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: 'StopLogging'
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.008

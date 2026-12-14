@@ -1,0 +1,20 @@
+title: Suspicious Encoded PowerShell Command
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a1001
+status: stable
+description: Detects execution of PowerShell with encoded command arguments often used to obfuscate payloads.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|contains:
+      - ' -enc '
+      - ' -EncodedCommand '
+      - ' -e '
+  condition: selection
+level: high
+tags:
+  - attack.execution
+  - attack.t1059.001

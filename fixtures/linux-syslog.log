@@ -1,0 +1,3 @@
+<34>Dec 12 10:10:01 bastion-01 sshd[4412]: Failed password for invalid user admin from 198.51.100.22 port 55102 ssh2
+<38>1 2026-12-12T10:11:00Z app-prod-02 sudo 9012 - - pam_unix(sudo:session): user ops ran /usr/sbin/visudo to edit /etc/sudoers
+<86>Dec 12 10:12:00 bastion-01 sshd[4490]: Accepted publickey for deploy from 10.0.1.5 port 49112 ssh2

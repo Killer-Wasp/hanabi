@@ -1,0 +1,19 @@
+title: Linux Bash or Netcat Reverse Shell
+id: 6d9b3b28-1f4e-4b92-8e71-1a904f0a3003
+status: stable
+description: Detects common Linux reverse shell patterns via /dev/tcp or netcat execute flags.
+author: Hanabi Team
+date: 2026-12-12
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    CommandLine|contains:
+      - '/dev/tcp/'
+      - 'nc -e'
+  condition: selection
+level: critical
+tags:
+  - attack.execution
+  - attack.t1059.004

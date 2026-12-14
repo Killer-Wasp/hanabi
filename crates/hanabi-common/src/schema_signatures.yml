@@ -1,0 +1,168 @@
+# Schema signatures adapted from rsigma-eval 0.30.0.
+# MIT License
+#
+# Copyright (c) 2026
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+schemas:
+  - name: ecs_windows
+    specificity: 105
+    match:
+      - field_present: ecs.version
+      - any:
+          - equals: { field: host.os.type, value: windows }
+          - equals: { field: os.type, value: windows }
+          - field_present: winlog.channel
+          - field_present: winlog.event_id
+          - field_present: winlog
+      - not:
+          any:
+            - equals: { field: host.os.type, value: linux }
+            - equals: { field: os.type, value: linux }
+  - name: ecs_linux
+    specificity: 105
+    match:
+      - field_present: ecs.version
+      - any:
+          - equals: { field: host.os.type, value: linux }
+          - equals: { field: os.type, value: linux }
+      - not:
+          any:
+            - equals: { field: host.os.type, value: windows }
+            - equals: { field: os.type, value: windows }
+            - field_present: winlog.channel
+            - field_present: winlog.event_id
+            - field_present: winlog
+  - name: ecs
+    specificity: 100
+    match:
+      - field_present: ecs.version
+  - name: ocsf
+    specificity: 95
+    match:
+      - field_present: class_uid
+      - field_present: metadata.version
+  - name: windows_eventlog
+    specificity: 90
+    match:
+      - any_of: [Event.System.EventID, Event.System.Provider]
+  - name: sysmon
+    specificity: 88
+    match:
+      - equals: { field: Channel, value: Microsoft-Windows-Sysmon/Operational }
+  - name: sysmon
+    specificity: 88
+    match:
+      - equals: { field: Provider_Name, value: Microsoft-Windows-Sysmon }
+  - name: sysmon
+    specificity: 80
+    match:
+      - field_present: EventID
+      - field_present: ProcessGuid
+      - any_of: [Image, CommandLine]
+  - name: cef
+    specificity: 85
+    match:
+      - field_present: deviceVendor
+      - field_present: deviceProduct
+      - field_present: signatureId
+  - name: aws_vpcflow
+    specificity: 80
+    match:
+      - field_present: srcaddr
+      - field_present: dstaddr
+      - in: { field: action, values: [ACCEPT, REJECT] }
+  - name: aws_cloudtrail
+    specificity: 85
+    match:
+      - field_present: eventVersion
+      - field_present: eventSource
+      - field_present: eventID
+      - field_present: userIdentity
+  - name: onelogin_events
+    specificity: 85
+    match:
+      - field_present: event_type_id
+      - field_present: account_id
+      - any_of: [user_id, actor_user_id]
+  - name: k8s_audit
+    specificity: 92
+    match:
+      - equals: { field: kind, value: Event }
+      - matches: { field: apiVersion, value: '^audit\.k8s\.io/' }
+      - field_present: auditID
+  - name: github_audit
+    specificity: 92
+    match:
+      - field_present: action
+      - field_present: actor
+      - any_of: [org, repo]
+      - any_of: [created_at, _document_id]
+  - name: okta_system_log
+    specificity: 88
+    match:
+      - field_present: eventType
+      - field_present: actor
+      - field_present: published
+      - field_present: outcome
+  - name: docker_events
+    specificity: 70
+    match:
+      - field_present: Type
+      - field_present: Action
+      - field_present: Actor
+  - name: osquery_result
+    specificity: 75
+    match:
+      - field_present: name
+      - in: { field: action, values: [added, removed, snapshot] }
+      - any_of: [columns, snapshot]
+      - field_present: hostIdentifier
+  - name: gcp_audit
+    specificity: 95
+    match:
+      - equals: { field: protoPayload.@type, value: type.googleapis.com/google.cloud.audit.AuditLog }
+  - name: azure_activitylogs
+    specificity: 90
+    match:
+      - in: { field: category, values: [Administrative, Policy, Security] }
+      - matches: { field: id, value: '(?i)^/subscriptions/' }
+      - field_present: operationName
+  - name: azure_auditlogs
+    specificity: 90
+    match:
+      - equals: { field: category, value: AuditLogs }
+      - field_present: properties.activityDisplayName
+  - name: azure_signinlogs
+    specificity: 90
+    match:
+      - equals: { field: category, value: SignInLogs }
+      - field_present: properties.userDisplayName
+  - name: azure
+    specificity: 65
+    match:
+      - matches: { field: id, value: '(?i)^/subscriptions/' }
+  - name: m365_audit
+    specificity: 88
+    match:
+      - field_present: RecordType
+      - field_present: Operation
+      - field_present: CreationTime
+      - field_present: Workload

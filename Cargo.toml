@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hanabi-common",
+    "crates/hanabi-server",
+    "crates/hanabi-agent",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+hanabi-common = { path = "crates/hanabi-common" }
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+subtle = "2"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+rsigma-parser = "0.30.0"
+rsigma-eval = "0.30.0"
+rsigma-runtime = { version = "0.30.0", features = ["cef", "logfmt"] }
+axum = { version = "0.8", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
+sqlx-core = { version = "=0.8.6", features = ["migrate", "json", "uuid", "chrono", "_rt-tokio", "_tls-rustls-ring-webpki"] }
+sqlx-postgres = { version = "=0.8.6", features = ["migrate", "json", "uuid", "chrono"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+arc-swap = "1.9"
+clap = { version = "4", features = ["derive", "env"] }
+flate2 = "1"
+aws-config = "1"
+aws-sdk-kinesis = "1"
+hostname = "0.4"
+tempfile = "3"
+walkdir = "2"
